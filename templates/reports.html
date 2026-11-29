@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% set active = 'reports' %}
+{% block page_title %}报表导出与操作日志{% endblock %}
+{% block breadcrumb %}<span> / 系统管理 / 报表日志</span>{% endblock %}
+{% block quickbar %}
+<a href="/dashboard">📊 看板</a>
+<a href="/records">📋 能耗数据</a>
+<a href="/tracking">📈 碳减排跟踪</a>
+<a href="/users">👥 账号管理</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>报表导出</h3>
+  <div class="form-row">
+    <label>导出路径 <input class="ipt" id="exp-path" style="width:380px" value="{{ export_path }}"></label>
+    <button class="btn gray" onclick="savePath()">保存路径</button>
+    <span style="color:#888">留空为系统默认 down_data 目录</span>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="tbl-wrap">
+  <table class="tbl">
+    <thead><tr><th>报表名称</th><th>说明</th><th>导出</th></tr></thead>
+    <tbody>
+    {% set desc = {
+      '能耗统计表':'全部能耗明细记录（前5000条）',
+      '能耗特征画像表':'站型×设备×场景的基线画像指标',
+      '高耗能站点清单':'基线偏离/环比激增异常站点及偏离度',
+      '能效排名表':'按站型与场景的平均能效比排名',
+      '节能建议清单':'全部基站的策略匹配与收益预估',
+      '碳减排核算表':'节能改造跟踪与实际节电量、碳减排量'} %}
+    {% for t in types %}
+    <tr>
+      <td><b>{{ t }}</b></td>
+      <td>{{ desc[t] }}</td>
+      <td>
+        <button class="btn sm" onclick="dl('{{ t }}','xlsx')">导出 Excel</button>
+        <button class="btn sm green" onclick="dl('{{ t }}','pdf')">导出 PDF</button>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>操作日志</h3>
+  <div class="form-row">
+    <label>模块 <input class="ipt" id="l-module" placeholder="如：数据管理"></label>
+    <label>用户 <input class="ipt" id="l-user"></label>
+    <label>日期 <input type="date" class="ipt" id="l-date"></label>
+    <button class="btn" onclick="loadLogs()">查询</button>
+  </div>
+  <div class="tbl-wrap">
+  <table class="tbl">
+    <thead><tr><th>时间</th><th>用户</th><th>角色</th><th>模块</th><th>操作</th><th>详情</th></tr></thead>
+    <tbody id="log-body"></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+const msg = document.getElementById('msg');
+function dl(type, fmt){
+  location.href = `/api/export?type=${encodeURIComponent(type)}&fmt=${fmt}`;
+  showMsg(msg, true, `${type}（${fmt}）已开始下载`);
+}
+async function savePath(){
+  const d = await api('/api/export/path','POST',{path: document.getElementById('exp-path').value.trim()});
+  showMsg(msg, d.ok, d.msg);
+}
+async function loadLogs(){
+  const p = new URLSearchParams();
+  const m = {module:'l-module', username:'l-user', date:'l-date'};
+  for(const k in m){ const v = document.getElementById(m[k]).value.trim(); if(v) p.set(k,v); }
+  const d = await api('/api/logs?'+p.toString());
+  document.getElementById('log-body').innerHTML = d.data.map(l=>`<tr>
+    <td>${l.created_at}</td><td>${l.username}</td>
+    <td>${l.role==='admin'?'管理员':'普通用户'}</td><td>${l.module}</td><td>${l.action}</td>
+    <td style="white-space:normal;max-width:420px">${l.detail||''}</td></tr>`).join('')
+    || '<tr><td colspan="6" style="text-align:center;color:#999">暂无日志</td></tr>';
+}
+loadLogs();
+</script>
+{% endblock %}

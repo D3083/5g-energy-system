@@ -1,0 +1,369 @@
+{% extends "base.html" %}
+{% set active = 'strategy' %}
+{% block page_title %}节能策略智能推荐 — 判断 → 策略 → 华为MML脚本 → 下发 → 跟踪{% endblock %}
+{% block breadcrumb %}<span> / 分析与决策 / 节能策略</span>{% endblock %}
+{% block quickbar %}
+<a href="/anomaly">⚠️ 查看异常站点</a>
+<a href="/records?abnormal=1">📋 异常数据复核</a>
+<a href="/tracking">📈 成效跟踪</a>
+<a href="/alerts">🔔 告警中心</a>
+<a href="/dashboard">📊 看板总览</a>
+{% endblock %}
+{% block content %}
+<style>
+.chain{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.chain .node{display:flex;align-items:flex-start;gap:10px;padding:7px 10px;border-radius:8px;background:#f7f9fc;border:1px solid #e5eaf1;font-size:13px}
+.chain .node .ok{color:#34a06f;font-weight:bold}
+.chain .node .no{color:#e64545;font-weight:bold}
+.chain .node b{color:#1c4e8c;min-width:110px;display:inline-block}
+.script-box{background:#0f172a;color:#d7e3f4;font-family:Consolas,Menlo,monospace;font-size:12.5px;
+  padding:12px 14px;border-radius:8px;overflow:auto;line-height:1.65;white-space:pre;max-height:340px}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tabs button{padding:4px 12px;border:1px solid #c7d7ee;background:#fff;border-radius:14px;cursor:pointer;font-size:12px;color:#1c4e8c}
+.tabs button.on{background:#1c4e8c;color:#fff;border-color:#1c4e8c}
+.feature-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0}
+.feature-grid div{background:#f5f9ff;border:1px solid #dbe6f5;border-radius:8px;padding:7px 10px;font-size:12.5px}
+.feature-grid span{color:#888;display:block;font-size:11px}
+.stage-flow{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.stage-flow .s{padding:4px 10px;border-radius:12px;font-size:12px;border:1px solid #dbe6f5;background:#fff;color:#666}
+.stage-flow .s.done{background:#e8f7ef;border-color:#b6e3cc;color:#1c7a4d;font-weight:bold}
+.stage-flow .s.skip{background:#f2f4f7;color:#aaa;text-decoration:line-through}
+.stage-flow .arrow{color:#bbb}
+.plan-card{background:#fbfdff;border:1px solid #dbe6f5;border-radius:10px;padding:14px;margin-bottom:12px}
+.plan-card h4{margin:0 0 8px;color:#1c4e8c;font-size:15px}
+</style>
+
+<div class="card">
+  <h3>华为网管节能命令库 <span style="font-size:12px;color:#888;font-weight:normal">
+    （来源：WEBLMT_NR_offline · BTS3900/5900 V100R017C10SPC180 帮助文档）</span></h3>
+  <div class="tbl-wrap">
+  <table class="tbl" id="cat-tbl">
+    <thead><tr><th>策略</th><th>PowerSavingType</th><th>适用判定条件</th><th>参考节电率</th>
+      <th>风险</th><th>关键KPI</th><th>MML</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>智能分析与对应华为命令（判断 → 策略 → MML）</h3>
+  <div class="form-row">
+    <label>选择基站 <input class="ipt" id="r-station" list="station-list" placeholder="输入基站名称" style="width:280px"></label>
+    <datalist id="station-list"></datalist>
+    <button class="btn" onclick="plan()">🧠 分析并生成华为命令</button>
+    <button class="btn green" onclick="recommendAll()">批量分析异常站点并生成命令</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div id="rec-result"></div>
+</div>
+
+<div class="card">
+  <h3>节能动作推进列表
+    <span style="font-size:12px;color:#888;font-weight:normal">（下发 → 跟踪 → 结案，实际节电由成效跟踪回写）</span></h3>
+  <div class="tbl-wrap">
+  <table class="tbl" id="act-tbl">
+    <thead><tr><th>#</th><th>基站</th><th>策略</th><th>PowerSavingType</th><th>阶段</th>
+      <th>预估节电率</th><th>月节电(kWh)</th><th>实际节电率</th><th>实际月节电</th><th>风险</th><th>操作</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>策略库{% if session.get('role')=='admin' %}（管理员可维护）{% endif %}</h3>
+  {% if session.get('role')=='admin' %}
+  <div class="form-row"><button class="btn" onclick="openEdit(null)">+ 新增策略</button></div>
+  {% endif %}
+  <div class="tbl-wrap">
+  <table class="tbl" id="lib-tbl">
+    <thead><tr><th>ID</th><th>策略名称</th><th>适用站型</th><th>适用场景</th><th>负荷条件</th>
+      <th>参考节电率</th><th>建议内容</th><th>联动</th>{% if session.get('role')=='admin' %}<th>管理</th>{% endif %}</tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<div class="modal-mask" id="edit-modal">
+  <div class="modal">
+    <h3 id="edit-title">新增策略</h3>
+    <input type="hidden" id="e-id">
+    <div class="form-line"><label>策略名称（如：符号关断/载波关断/深度休眠/通道关断/BBU过热竖装迁移整治/机房空调温控整治/波束场景优化）</label><input id="e-name"></div>
+    <div class="form-line"><label>适用站型</label>
+      <select id="e-stype"><option value="*">全部（*）</option><option>宏站</option><option>室分</option><option>分布式皮基站</option></select></div>
+    <div class="form-line"><label>适用场景</label>
+      <select id="e-scenario"><option value="*">全部（*）</option><option>商圈</option><option>高校</option><option>交通枢纽</option><option>住宅区</option><option>工业园区</option><option>旅游景区</option></select></div>
+    <div class="form-line"><label>负荷条件</label>
+      <select id="e-load"><option value="*">全部（*）</option><option>低负荷</option><option>中负荷</option><option>高负荷</option></select></div>
+    <div class="form-line"><label>节电率下限（小数，如0.05）</label><input type="number" step="0.01" id="e-min"></div>
+    <div class="form-line"><label>节电率上限（小数，如0.15）</label><input type="number" step="0.01" id="e-max"></div>
+    <div class="form-line"><label>建议内容</label><textarea id="e-advice" rows="3"></textarea></div>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('edit-modal')">取消</button>
+      <button class="btn" onclick="saveStrategy()">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-mask" id="action-script-modal">
+  <div class="modal" style="width:min(920px,92vw)">
+    <h3 id="action-script-title">已下发华为 MML 命令</h3>
+    <div style="font-size:12px;color:#888;margin-bottom:8px">下发脚本</div>
+    <pre class="script-box" id="action-script"></pre>
+    <div style="font-size:12px;color:#888;margin:10px 0 8px">回滚脚本</div>
+    <pre class="script-box" id="action-rollback"></pre>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('action-script-modal')">关闭</button>
+      <button class="btn" onclick="copyActionScript()">📋 复制下发脚本</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+const isAdmin = {{ 'true' if session.get('role')=='admin' else 'false' }};
+const msg = document.getElementById('msg');
+let lib = [], cat = [], actionRows = [];
+
+/* ---------- 命令库 ---------- */
+async function loadCatalog(){
+  const d = await api('/api/strategy/catalog');
+  cat = d.data || [];
+  document.querySelector('#cat-tbl tbody').innerHTML = cat.map(c=>`<tr>
+    <td><b>${c.name}</b></td>
+    <td style="font-family:monospace;font-size:12px">${c.power_saving_type||'—'}</td>
+    <td style="white-space:normal;max-width:360px">${c.apply_when||''}</td>
+    <td>${(c.est_min*100).toFixed(0)}% ~ ${(c.est_max*100).toFixed(0)}%</td>
+    <td><span class="tag ${c.risk==='低'?'green':(c.risk==='中'?'orange':'red')}">${c.risk}</span></td>
+    <td style="white-space:normal;font-size:12px;color:#666">${(c.kpi||[]).join('、')}</td>
+    <td>${c.mml?'<span class="tag green">可下发</span>':'<span class="tag gray">工程</span>'}</td>
+  </tr>`).join('');
+}
+
+/* ---------- 策略库 ---------- */
+async function loadLib(){
+  const d = await api('/api/strategies');
+  lib = d.data;
+  document.querySelector('#lib-tbl tbody').innerHTML = lib.map(s=>{
+    const stType = s.station_type === '*' ? '' : 'station_type=' + encodeURIComponent(s.station_type);
+    const scen = s.scenario === '*' ? '' : 'scenario=' + encodeURIComponent(s.scenario);
+    const rHref = '/records?' + [stType, scen].filter(Boolean).join('&');
+    return `<tr>
+    <td>${s.id}</td><td><b>${s.name}</b></td><td>${s.station_type}</td><td>${s.scenario}</td>
+    <td>${s.load_condition}</td><td>${(s.saving_min*100).toFixed(0)}% ~ ${(s.saving_max*100).toFixed(0)}%</td>
+    <td style="white-space:normal;max-width:320px">${s.advice||'-'}</td>
+    <td style="white-space:nowrap">
+      <a href="${rHref}" class="cross-link">适用站点数据</a>
+      <a href="/anomaly" class="cross-link">异常站点</a>
+      <a href="/tracking" class="cross-link">登记改造</a>
+    </td>
+    ${isAdmin?`<td><button class="btn sm" onclick='openEdit(${JSON.stringify(s)})'>编辑</button>
+      <button class="btn sm red" onclick="del(${s.id})">删除</button></td>`:''}</tr>`;
+  }).join('');
+}
+function gv(id){ return document.getElementById(id).value.trim(); }
+function openEdit(s){
+  document.getElementById('edit-title').textContent = s ? `编辑策略 #${s.id}` : '新增策略';
+  document.getElementById('e-id').value = s ? s.id : '';
+  document.getElementById('e-name').value = s ? s.name : '';
+  document.getElementById('e-stype').value = s ? s.station_type : '*';
+  document.getElementById('e-scenario').value = s ? s.scenario : '*';
+  document.getElementById('e-load').value = s ? s.load_condition : '*';
+  document.getElementById('e-min').value = s ? s.saving_min : '';
+  document.getElementById('e-max').value = s ? s.saving_max : '';
+  document.getElementById('e-advice').value = s ? (s.advice||'') : '';
+  openModal('edit-modal');
+}
+async function saveStrategy(){
+  const body = {id: gv('e-id')||null, name: gv('e-name'), station_type: gv('e-stype'),
+    scenario: gv('e-scenario'), load_condition: gv('e-load'),
+    saving_min: gv('e-min'), saving_max: gv('e-max'), advice: gv('e-advice')};
+  const d = await api('/api/strategies/save','POST',body);
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok){ closeModal('edit-modal'); loadLib(); }
+}
+async function del(id){
+  if(!confirm('确定删除该策略吗？')) return;
+  const d = await api('/api/strategies/delete','POST',{id});
+  showMsg(msg, d.ok, d.msg); loadLib();
+}
+
+/* ---------- 方案渲染 ---------- */
+const stageIcon = s => s==='done'?'<span class="ok">✔</span>':(s==='skip'?'<span style="color:#bbb">—</span>':'<span style="color:#f0a03c">○</span>');
+
+function planCard(p){
+  const f = p.features, st = p.strategy, e = p.est, sc = p.script || {};
+  const chainHtml = p.decisions.map(d=>`<div class="node">
+      <span class="${d.pass?'ok':'no'}">${d.pass?'✔':'✘'}</span>
+      <b>${d.step}</b>
+      <span style="flex:1">${d.condition}　当前值 <b style="color:#1c4e8c">${d.value}</b></span>
+      <span style="color:${d.pass?'#1c7a4d':'#c0392b'}">${d.result}</span>
+    </div>`).join('');
+  const flow = p.closed_loop.map((c,i)=>`<span class="s ${c.status}">${stageIcon(c.status)} ${c.stage}</span>`
+      + (i<p.closed_loop.length-1?'<span class="arrow">→</span>':'')).join('');
+  const tabs = sc.available ? `
+    <div class="tabs" data-key="${p.station_name}">
+      <button class="on" onclick="switchTab(this,'add')">下发脚本</button>
+      <button onclick="switchTab(this,'verify')">验证脚本</button>
+      <button onclick="switchTab(this,'rb')">回滚脚本</button>
+      <button onclick="copyScript(this)">📋 复制</button>
+    </div>
+    <div class="script-box" data-add="${esc(sc.script||'')}" data-verify="${esc(sc.verify_script||'')}" data-rb="${esc(sc.rollback_script||'')}">${escHtml(sc.script||'')}</div>
+  ` : `<div class="msg err" style="display:block">${sc.reason||'工程措施，无MML命令'}</div>`;
+
+  return `<div class="plan-card">
+    <h4>${p.station_name}　<span style="font-weight:normal;font-size:12px;color:#666">
+      ${p.station_type} / ${p.scenario} / ${p.district||''}${p.area||''} / ${p.load_level}</span></h4>
+    <div class="feature-grid">
+      <div><span>日均用电</span><b>${p.avg_daily} kWh</b></div>
+      <div><span>日均话务</span><b>${p.avg_traffic} erl</b></div>
+      <div><span>BBU温度</span><b>${f.bbu_temp} ℃</b></div>
+      <div><span>夜间占比</span><b>${(f.night_ratio*100).toFixed(1)}%</b></div>
+      <div><span>平均PRB</span><b>${f.avg_prb}%</b></div>
+      <div><span>小区数</span><b>${f.cell_count}</b></div>
+      <div><span>7日环比</span><b>${f.mom>0?'+':''}${f.mom}%</b></div>
+      <div><span>厂商/型号</span><b>${f.vendor} ${f.bbu_model}</b></div>
+    </div>
+    <div style="margin:6px 0 2px;color:#1c4e8c;font-weight:bold">① 判断链（规则决策树）</div>
+    <div class="chain">${chainHtml}</div>
+    <div style="margin:8px 0 2px;color:#1c4e8c;font-weight:bold">② 命中策略</div>
+    <div style="margin-top:4px">
+      <span class="tag green">${st.name}</span>
+      <span class="tag ${st.type.indexOf('工程')>=0?'orange':'green'}">${st.type}</span>
+      <span class="tag gray">PowerSavingType：${st.power_saving_type||'—'}</span>
+      <span class="tag gray">风险：${st.risk}</span>
+      <span class="tag gray">${st.lead_time}</span>
+    </div>
+    <div style="margin-top:6px;color:#555;font-size:13px">${st.advice}</div>
+    <div style="margin-top:6px;color:#888;font-size:12px">适用条件：${st.apply_when}</div>
+
+    <div style="margin:10px 0 2px;color:#1c4e8c;font-weight:bold">③ 华为 MML 脚本（查询→下发→验证→回滚）</div>
+    ${tabs}
+
+    <div style="margin:10px 0 4px;color:#1c4e8c;font-weight:bold">④ 收益与回收</div>
+    <div class="feature-grid">
+      <div><span>月均用电</span><b>${e.monthly_kwh} kWh</b></div>
+      <div><span>月节电</span><b style="color:#1c7a4d">${e.saving_kwh} kWh</b></div>
+      <div><span>月收益</span><b style="color:#1c7a4d">¥ ${e.revenue}</b></div>
+      <div><span>年收益</span><b style="color:#1c7a4d">¥ ${e.annual_saving}</b></div>
+      <div><span>年碳减排</span><b>${e.carbon} kg</b></div>
+      <div><span>投资/回收期</span><b>${e.invest?('¥ '+e.invest):'0'} / ${e.payback}</b></div>
+    </div>
+
+    <div style="margin:10px 0 2px;color:#1c4e8c;font-weight:bold">⑤ 执行阶段</div>
+    <div class="stage-flow">${flow}</div>
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn green" onclick="dispatch('${p.station_name.replace(/'/g,"\\'")}', this)">🚀 确认下发（写入动作+工单）</button>
+      <a href="/records?station=${encodeURIComponent(p.station_name)}" class="cross-link">查看原始数据</a>
+      <a href="/anomaly" class="cross-link">异常详情</a>
+      <a href="/cost" class="cross-link">成本核算</a>
+    </div>
+  </div>`;
+}
+
+function escHtml(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function switchTab(btn, kind){
+  const wrap = btn.parentElement.parentElement;
+  const box = wrap.querySelector('.script-box');
+  btn.parentElement.querySelectorAll('button').forEach(b=>{ if(b.dataset.tab) b.classList.remove('on'); });
+  btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('on'));
+  btn.classList.add('on');
+  const src = kind==='verify'?box.dataset.verify:(kind==='rb'?box.dataset.rb:box.dataset.add);
+  box.textContent = iface_unescape(src);
+}
+function iface_unescape(s){
+  const t = document.createElement('textarea'); t.innerHTML = s; return t.value;
+}
+function copyScript(btn){
+  const box = btn.parentElement.parentElement.querySelector('.script-box');
+  navigator.clipboard.writeText(box.textContent).then(()=>{ btn.textContent='✅ 已复制'; setTimeout(()=>btn.textContent='📋 复制',1200); });
+}
+
+let curPlan = null;
+async function plan(){
+  const st = gv('r-station');
+  if(!st){ showMsg(msg,false,'请输入或选择基站名称'); return; }
+  const box = document.getElementById('rec-result');
+  box.innerHTML = '<div style="color:#888">正在按规则判定并生成脚本…</div>';
+  const d = await api('/api/strategy/plan?station='+encodeURIComponent(st));
+  if(!d.ok){ box.innerHTML = `<div class="msg err" style="display:block">${d.msg}</div>`; return; }
+  curPlan = d.data;
+  box.innerHTML = planCard(d.data);
+}
+async function recommendAll(){
+  const box = document.getElementById('rec-result');
+  box.innerHTML = '<div style="color:#888">正在批量判定异常站点…</div>';
+  const d = await api('/api/strategy/recommend_all');
+  if(!d.ok || !d.total){ box.innerHTML = `<div class="msg err" style="display:block">暂无异常站点可生成方案</div>`; return; }
+  box.innerHTML = `<div style="margin-bottom:10px;color:#555">已为 <b>${d.total}</b> 个异常站点生成方案（显示前 ${Math.min(d.data.length,10)} 个）</div>`
+    + d.data.slice(0,10).map(planCard).join('');
+}
+async function dispatch(name, btn){
+  if(!confirm('确认下发该节能方案？将写入节能动作、关联告警转处理中并生成跟踪工单。')) return;
+  btn.disabled = true; btn.textContent = '下发中…';
+  const d = await api('/api/strategy/dispatch','POST',{station:name});
+  showMsg(msg, d.ok, d.msg);
+  btn.disabled = false; btn.textContent = '🚀 确认下发（写入动作+工单）';
+  if(d.ok){ loadActions(); }
+}
+
+/* ---------- 动作列表 ---------- */
+const nextStage = s => ({'已生成':'脚本已下发','已审核':'脚本已下发','脚本已下发':'跟踪中','工程待处理':'跟踪中','跟踪中':'已结案'}[s]||null);
+const isDone = s => s==='已闭环' || s==='已结案';
+const stageLabel = s => isDone(s) ? '已结案' : s;
+async function loadActions(){
+  const d = await api('/api/strategy/actions');
+  const rows = d.data || [];
+  actionRows = rows;
+  document.querySelector('#act-tbl tbody').innerHTML = rows.length ? rows.map(a=>{
+    const nx = nextStage(a.stage);
+    const rate = a.actual_rate!=null?(a.actual_rate*100).toFixed(1)+'%':'—';
+    return `<tr>
+      <td>${a.id}</td><td>${a.station_name}</td><td>${a.strategy}</td>
+      <td style="font-family:monospace;font-size:12px">${a.mml_type||'—'}</td>
+      <td><span class="tag ${isDone(a.stage)?'green':(a.stage==='跟踪中'?'orange':'gray')}">${stageLabel(a.stage)}</span></td>
+      <td>${((a.est_rate||0)*100).toFixed(1)}%</td><td>${a.est_saving||0}</td>
+      <td>${rate}</td><td>${a.actual_saving||0}</td>
+      <td>${a.risk||'—'}</td>
+      <td style="white-space:nowrap">
+        ${a.script?`<button class="btn sm" onclick="openActionScript(${a.id})">华为命令</button>`:''}
+        ${nx?`<button class="btn sm" onclick="advance(${a.id},'${nx}')">→ ${stageLabel(nx)}</button>`:''}
+        ${a.stage!=='已回滚'?`<button class="btn sm red" onclick="advance(${a.id},'已回滚')">回滚</button>`:''}
+        <a href="/tracking?station=${encodeURIComponent(a.station_name)}" class="cross-link">跟踪</a>
+      </td></tr>`;
+  }).join('') : '<tr><td colspan="11" style="text-align:center;color:#999;padding:26px">暂无节能动作，请先在上方生成方案并点击「确认下发」</td></tr>';
+}
+async function advance(id, stage){
+  const d = await api('/api/strategy/actions/'+id,'PATCH',{stage});
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok) loadActions();
+}
+function openActionScript(id){
+  const a = actionRows.find(x=>x.id===id);
+  if(!a) return;
+  document.getElementById('action-script-title').textContent = `#${a.id} ${a.station_name} · ${a.strategy} · 华为 MML`;
+  document.getElementById('action-script').textContent = a.script || '无下发命令';
+  document.getElementById('action-rollback').textContent = a.rollback_script || '无回滚命令';
+  openModal('action-script-modal');
+}
+function copyActionScript(){
+  const text = document.getElementById('action-script').textContent;
+  navigator.clipboard.writeText(text);
+}
+
+// 站点datalist
+(async ()=>{
+  const res = await fetch('/api/stations/list');
+  if(res.ok){ const d = await res.json();
+    document.getElementById('station-list').innerHTML = d.data.map(s=>`<option value="${s}">`).join(''); }
+})();
+loadCatalog(); loadLib(); loadActions();
+
+// 从异常清单/告警中心带站点跳转时，直接完成分析并展示对应华为命令
+const initStation = new URLSearchParams(location.search).get('station');
+if(initStation){
+  document.getElementById('r-station').value = initStation;
+  plan().then(()=>document.getElementById('rec-result').scrollIntoView({behavior:'smooth', block:'start'}));
+}
+</script>
+{% endblock %}

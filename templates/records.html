@@ -1,0 +1,296 @@
+{% extends "base.html" %}
+{% set active = 'records' %}
+{% block page_title %}能耗数据管理{% endblock %}
+{% block breadcrumb %}<span> / 数据管理 / 能耗数据</span>{% endblock %}
+{% block quickbar %}
+<a href="/import">📥 导入新数据</a>
+<a href="/anomaly">⚠️ 异常识别</a>
+<a href="/strategy">💡 节能策略</a>
+<a href="/tracking">📈 成效跟踪</a>
+<a href="/dashboard">📊 看板总览</a>
+<a href="/reports">📑 导出数据报表</a>
+{% endblock %}
+{% block content %}
+<!-- 上下文提示条（从其他模块跳转过来时显示） -->
+<div id="ctx-bar" style="display:none;padding:8px 16px;background:#fff8e1;border-left:4px solid #f0a03c;font-size:12px;color:#7a5800;margin-bottom:0">
+  <span id="ctx-text"></span>
+  <a href="javascript:" onclick="clearCtx()" style="color:#1c4e8c;margin-left:10px">清除筛选</a>
+</div>
+<div class="card">
+  <h3>条件查询</h3>
+  <div class="form-row">
+    <label>基站 <input class="ipt" id="q-station" list="station-list" placeholder="模糊匹配"></label>
+    <datalist id="station-list">{% for s in stations %}<option value="{{ s }}">{% endfor %}</datalist>
+    <label>站型 <select class="ipt" id="q-type"><option value="">全部</option>
+      <option>宏站</option><option>室分</option><option>分布式皮基站</option></select></label>
+    <label>场景 <select class="ipt" id="q-scenario"><option value="">全部</option>
+      <option>商圈</option><option>高校</option><option>交通枢纽</option><option>住宅区</option><option>工业园区</option></select></label>
+    <label>设备 <select class="ipt" id="q-device"><option value="">全部</option>
+      <option>基带单元</option><option>射频单元</option><option>配套设备</option></select></label>
+    <label>日期 <input type="date" class="ipt" id="q-from"> ~ <input type="date" class="ipt" id="q-to"></label>
+    <label><input type="checkbox" id="q-abn"> 只看异常</label>
+    <label><input type="checkbox" id="q-reviewed"> 只看未复核</label>
+    <button class="btn" onclick="load(1)">查询</button>
+    <button class="btn green" onclick="openAdd()">+ 新增记录</button>
+    <button class="btn red" onclick="batchDel()">批量删除</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="tbl-wrap">
+  <table class="tbl">
+    <thead><tr>
+      <th><input type="checkbox" id="chk-all" onclick="toggleAll(this)"></th>
+      <th>基站</th><th>站型</th><th>场景</th><th>日期</th><th>周期</th><th>设备类型</th>
+      <th>用电量(kWh)</th><th>话务量</th><th>日均能耗</th><th>能效比</th><th>状态</th><th>操作</th>
+    </tr></thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  </div>
+  <div class="pager">
+    共 <span id="total">0</span> 条，第 <span id="page">1</span> 页
+    <button class="btn sm gray" onclick="load(cur-1)">上一页</button>
+    <button class="btn sm gray" onclick="load(cur+1)">下一页</button>
+  </div>
+</div>
+
+<!-- 新增/编辑弹窗 -->
+<div class="modal-mask" id="add-modal">
+  <div class="modal">
+    <h3 id="modal-title">新增能耗记录</h3>
+    <input type="hidden" id="f-id">
+    <div class="form-line"><label>基站名称</label><input id="f-station" list="station-list"></div>
+    <div class="form-line"><label>统计日期（月度数据填当月1日）</label><input type="date" id="f-date"></div>
+    <div class="form-line"><label>周期</label>
+      <select id="f-period"><option value="day">日数据</option><option value="month">月数据</option></select></div>
+    <div class="form-line"><label>设备类型</label>
+      <select id="f-device"><option>基带单元</option><option>射频单元</option><option>配套设备</option></select></div>
+    <div class="form-line"><label>用电量（kWh）</label><input type="number" step="0.01" id="f-elec"></div>
+    <div class="form-line"><label>话务量（erl，可选）</label><input type="number" step="0.01" id="f-traffic"></div>
+    <div style="color:#888;font-size:12px">日均能耗与能效比保存时自动计算，异常按基线自动标红</div>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('add-modal')">取消</button>
+      <button class="btn" onclick="save()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 复核详情弹窗（居中显示） -->
+<div class="modal-mask" id="review-modal">
+  <div class="modal" style="width:520px">
+    <h3 style="margin-bottom:14px">异常记录复核确认</h3>
+    <div id="review-content"></div>
+    <div style="margin-top:12px">
+      <div class="form-line"><label>复核原因说明</label>
+        <select id="r-reason-type" onchange="onReasonTypeChange()">
+          <option value="数据正常">数据正常（允许偏离）</option>
+          <option value="录入错误">数据录入错误（已修正）</option>
+          <option value="基站异常">基站设备异常（需现场检修）</option>
+          <option value="传输问题">数据传输/采集问题</option>
+          <option value="季节性波动">季节性/业务波动（合理偏差）</option>
+          <option value="其他">其他</option>
+        </select></div>
+      <div class="form-line"><label>备注详情</label>
+        <textarea id="r-note" rows="2" placeholder="可补充说明具体情况..."></textarea></div>
+    </div>
+    <div class="modal-foot" style="margin-top:10px">
+      <button class="btn gray" onclick="closeModal('review-modal')">取消</button>
+      <button class="btn green" onclick="doReview()">确认复核，取消标红</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let cur = 1, totalPages = 1;
+let _reviewId = null;
+const msg = document.getElementById('msg');
+
+// ============ 从其他模块跳转过来时，自动预填筛选条件 ============
+let extraDistrict = '';
+(function initFromUrl(){
+  const sp = new URLSearchParams(window.location.search);
+  const hints = [];
+  if(sp.get('district')){ extraDistrict = sp.get('district'); hints.push('城区='+extraDistrict); }
+  if(sp.get('station')){ document.getElementById('q-station').value = sp.get('station'); hints.push('基站='+sp.get('station')); }
+  if(sp.get('station_type')){ document.getElementById('q-type').value = sp.get('station_type'); hints.push('站型='+sp.get('station_type')); }
+  if(sp.get('scenario')){ document.getElementById('q-scenario').value = sp.get('scenario'); hints.push('场景='+sp.get('scenario')); }
+  if(sp.get('abnormal')==='1'){ document.getElementById('q-abn').checked = true; hints.push('仅异常数据'); }
+  if(hints.length){
+    document.getElementById('ctx-bar').style.display='block';
+    document.getElementById('ctx-text').textContent = '当前按：' + hints.join('、') + ' 筛选（来自看板/异常识别等模块的跳转）';
+  }
+})();
+function clearCtx(){
+  extraDistrict = '';
+  ['q-station','q-type','q-scenario','q-device','q-from','q-to'].forEach(i=>document.getElementById(i).value='');
+  document.getElementById('q-abn').checked = false;
+  document.getElementById('q-reviewed').checked = false;
+  document.getElementById('ctx-bar').style.display='none';
+  load(1);
+}
+
+function qs(){
+  const p = new URLSearchParams();
+  const m = {station:'q-station', station_type:'q-type', scenario:'q-scenario',
+             device_type:'q-device', date_from:'q-from', date_to:'q-to'};
+  for(const k in m){ const v = document.getElementById(m[k]).value.trim(); if(v) p.set(k,v); }
+  if(extraDistrict) p.set('district', extraDistrict);
+  if(document.getElementById('q-abn').checked) p.set('abnormal','1');
+  if(document.getElementById('q-reviewed').checked) p.set('reviewed','0');
+  return p;
+}
+async function load(page){
+  if(page < 1 || (totalPages && page > totalPages)) return;
+  const p = qs(); p.set('page', page); p.set('size', 20);
+  const d = await api('/api/records?'+p.toString());
+  cur = d.page; totalPages = Math.ceil(d.total / d.size) || 1;
+  document.getElementById('total').textContent = d.total;
+  document.getElementById('page').textContent = cur;
+  document.getElementById('tbody').innerHTML = d.data.map(r=>{
+    const aHref = '/anomaly?station=' + encodeURIComponent(r.station_name);
+    const sHref = '/strategy?station=' + encodeURIComponent(r.station_name);
+    const pHref = '/profile';
+    return `<tr class="${r.is_abnormal?'abnormal':''}">
+    <td><input type="checkbox" class="chk" value="${r.id}"></td>
+    <td><a href="/records?station=${encodeURIComponent(r.station_name)}" style="color:#1c4e8c">${r.station_name}</a></td>
+    <td>${r.station_type||'-'}</td><td>${r.scenario||'-'}</td>
+    <td>${r.stat_date}</td><td>${r.period==='month'?'月':'日'}</td><td>${r.device_type}</td>
+    <td>${r.electricity}</td><td>${r.traffic??'-'}</td>
+    <td>${fmt(r.daily_energy)}</td><td>${fmt(r.efficiency,4)}</td>
+    <td>${r.is_abnormal?'<span class="tag red">⚠ 异常</span>':(r.reviewed?'<span class="tag green">✓ 已复核</span>':'<span class="tag blue">正常</span>')}</td>
+    <td>
+      <button class="btn sm" onclick='openEdit(${JSON.stringify(r)})'>编辑</button>
+      ${r.is_abnormal?`<button class="btn sm green" onclick="openReview(${r.id})">复核</button>
+        <a href="${aHref}" class="cross-link">异常识别</a>
+        <a href="${sHref}" class="cross-link">获取策略</a>`:''}
+      ${r.reviewed?`<button class="btn sm" onclick="viewReview(${r.id})">查看</button>`:''}
+      ${!r.is_abnormal?`<a href="${pHref}" class="cross-link">画像</a>`:''}
+    </td></tr>`;
+  }).join('');
+}
+function toggleAll(el){ document.querySelectorAll('.chk').forEach(c=>c.checked=el.checked); }
+function openAdd(){
+  document.getElementById('modal-title').textContent='新增能耗记录';
+  ['f-id','f-station','f-elec','f-traffic'].forEach(i=>document.getElementById(i).value='');
+  document.getElementById('f-station').disabled = false;
+  document.getElementById('f-date').disabled = false;
+  document.getElementById('f-device').disabled = false;
+  openModal('add-modal');
+}
+function openEdit(r){
+  document.getElementById('modal-title').textContent=`编辑记录 #${r.id}（用电量/话务量可改）`;
+  document.getElementById('f-id').value = r.id;
+  document.getElementById('f-station').value = r.station_name;
+  document.getElementById('f-date').value = r.stat_date;
+  document.getElementById('f-device').value = r.device_type;
+  document.getElementById('f-elec').value = r.electricity;
+  document.getElementById('f-traffic').value = r.traffic??'';
+  document.getElementById('f-station').disabled = true;
+  document.getElementById('f-date').disabled = true;
+  document.getElementById('f-device').disabled = true;
+  openModal('add-modal');
+}
+async function save(){
+  const id = document.getElementById('f-id').value;
+  const body = {station_name: gv('f-station'), stat_date: gv('f-date'),
+    period: gv('f-period'), device_type: gv('f-device'),
+    electricity: gv('f-elec'), traffic: gv('f-traffic')};
+  const d = id ? await api('/api/records/update','POST',{...body, id})
+               : await api('/api/records/add','POST',body);
+  showMsg(msg, d.ok, d.msg + (d.daily_energy!==undefined?`（日均${d.daily_energy}kWh）`:''));
+  if(d.ok){ closeModal('add-modal'); load(cur); }
+}
+function gv(id){ return document.getElementById(id).value.trim(); }
+async function batchDel(){
+  const ids = [...document.querySelectorAll('.chk:checked')].map(c=>+c.value);
+  if(!ids.length){ showMsg(msg,false,'请勾选要删除的记录'); return; }
+  if(!confirm(`确定删除选中的 ${ids.length} 条记录吗？`)) return;
+  const d = await api('/api/records/delete','POST',{ids});
+  showMsg(msg, d.ok, d.msg); load(1);
+}
+
+// ============ 复核弹窗逻辑 ============
+async function openReview(id){
+  _reviewId = id;
+  const d = await api('/api/records/detail?id='+id);
+  if(!d.ok){ showMsg(msg,false,d.msg); return; }
+  const r = d.record, a = d.analysis;
+  const statusColor = r.status_color;
+  const analysisHtml = a.reason_type === '正常记录'
+    ? `<div class="tag green">正常</div> 无需复核`
+    : `<div class="tag red">${a.reason_type}</div>`;
+  const baselineRow = a.baseline_daily !== null
+    ? `<tr><td>场景基线均值</td><td><b>${a.baseline_daily}</b> kWh</td></tr>` : '';
+  const momRow = a.mom_pct ? `<tr><td>环比上期</td><td style="color:${a.mom_pct>0?'#e64545':'#34a06f'}"><b>${a.mom_pct>=0?'+':''}${a.mom_pct}%</b></td></tr>` : '';
+  const devRow = a.deviation_pct !== 0 ? `<tr><td>基线偏离率</td><td style="color:${a.deviation_pct>0?'#e64545':'#34a06f'}"><b>${a.deviation_pct>=0?'+':''}${a.deviation_pct}%</b>（阈值${a.threshold*100}%）</td></tr>` : '';
+
+  document.getElementById('review-content').innerHTML = `
+    <div style="background:#f5f7fa;border-radius:6px;padding:14px;margin-bottom:12px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;font-size:13px">
+        <div><span style="color:#888">基站：</span><b>${r.station_name}</b></div>
+        <div><span style="color:#888">状态：</span><span class="tag ${statusColor}">${r.status_label}</span></div>
+        <div><span style="color:#888">站型/场景：</span>${r.station_type||'-'} / ${r.scenario||'-'}</div>
+        <div><span style="color:#888">日期/周期：</span>${r.stat_date}（${r.period==='month'?'月':'日'}）</div>
+        <div><span style="color:#888">设备类型：</span>${r.device_type}</div>
+        <div><span style="color:#888">用电量：</span>${r.electricity} kWh</div>
+        <div><span style="color:#888">日均能耗：</span><b>${r.daily_energy}</b> kWh</div>
+        <div><span style="color:#888">能效比：</span>${r.efficiency ?? '-'}</div>
+      </div>
+    </div>
+
+    <div style="border:1px solid #ffe1e1;background:#fff5f5;border-radius:6px;padding:12px 14px;margin-bottom:12px">
+      <div style="font-weight:bold;margin-bottom:6px;color:#e64545">⚠ 异常判定分析</div>
+      ${analysisHtml}
+      <table style="width:100%;font-size:13px;margin-top:8px">
+        ${baselineRow}${devRow}${momRow}
+      </table>
+      ${a.reason_detail ? `<div style="font-size:12px;color:#666;margin-top:8px;padding:6px 10px;background:#fff;border-left:3px solid #e64545">${a.reason_detail}</div>` : ''}
+    </div>`;
+
+  document.getElementById('r-reason-type').value = '数据正常';
+  document.getElementById('r-note').value = '';
+  openModal('review-modal');
+}
+
+function onReasonTypeChange(){
+  const sel = document.getElementById('r-reason-type').value;
+  const note = document.getElementById('r-note');
+  const presets = {
+    '数据正常': '现场核实设备运行正常，话务高峰导致能耗偏高，属于合理范围',
+    '录入错误': '原始数据录入有误，已在源系统修正',
+    '基站异常': '基站空调故障/功放故障，已派单检修',
+    '传输问题': '数采器/网线故障导致数据异常上报',
+    '季节性波动': '高温天气空调功耗增加，属于季节性正常波动',
+  };
+  if(presets[sel] && !note.value){ note.value = presets[sel]; }
+}
+
+async function doReview(){
+  const note = document.getElementById('r-reason-type').value + '：' + document.getElementById('r-note').value;
+  const d = await api('/api/records/review','POST',{id:_reviewId, review_reason: note});
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok){ closeModal('review-modal'); load(cur); }
+}
+
+async function viewReview(id){
+  const d = await api('/api/records/detail?id='+id);
+  if(!d.ok) return;
+  const r = d.record;
+  openModal('review-modal');
+  document.getElementById('review-content').innerHTML = `
+    <div style="background:#f5f7fa;border-radius:6px;padding:14px">
+      <div style="font-weight:bold;margin-bottom:6px">已复核记录</div>
+      <div style="font-size:13px;line-height:1.9">
+        <div>基站：<b>${r.station_name}</b>（${r.station_type}/${r.scenario}）</div>
+        <div>日期：${r.stat_date} / 设备：${r.device_type}</div>
+        <div>日均能耗：${r.daily_energy} kWh / 能效比：${r.efficiency ?? '-'}</div>
+        <div>复核时间：${r.review_time || '-'}</div>
+        <div>复核人：当前登录用户</div>
+        <div>复核说明：<div style="margin-top:4px;padding:6px 10px;background:#fff;border-left:3px solid #34a06f;border-radius:3px">${r.review_reason || '未填写'}</div></div>
+      </div>
+    </div>`;
+  _reviewId = null;
+}
+
+load(1);
+</script>
+{% endblock %}

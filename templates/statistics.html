@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% set active = 'statistics' %}
+{% block page_title %}能耗统计分析{% endblock %}
+{% block breadcrumb %}<span> / 分析与决策 / 统计分析</span>{% endblock %}
+{% block quickbar %}
+<a href="/dashboard">📊 看板图表</a>
+<a href="/anomaly">⚠️ 异常识别</a>
+<a href="/records">📋 数据明细</a>
+<a href="/reports">📑 导出报表</a>
+{% endblock %}
+{% block content %}
+<div class="chart-row">
+  <div class="card">
+    <h3>能耗分布统计</h3>
+    <div class="form-row">
+      <label>统计维度 <select class="ipt" id="dim" onchange="loadDist()">
+        <option value="station_type">按站型</option><option value="device_type">按设备类型</option>
+        <option value="scenario">按场景</option><option value="month">按月份</option></select></label>
+      <span id="dim-hint" style="color:#1c4e8c;font-size:12px;margin-left:8px"></span>
+    </div>
+    <div id="chart-dist" class="chart"></div>
+  </div>
+  <div class="card">
+    <h3>能耗趋势</h3>
+    <div class="form-row">
+      <label>粒度 <select class="ipt" id="gran" onchange="loadTrend()">
+        <option value="month">按月</option><option value="day">按日</option></select></label>
+      <a href="/dashboard" class="cross-link" style="margin-left:8px">看板查看趋势细节</a>
+    </div>
+    <div id="chart-trend" class="chart"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>站型 / 场景能效对标 <a href="/anomaly" class="cross-link" style="margin-left:6px">能效排名详情</a></h3>
+  <div class="tbl-wrap" style="display:flex;gap:24px;flex-wrap:wrap">
+    <table class="tbl" style="flex:1;min-width:400px" id="bench-type">
+      <thead><tr><th colspan="6" style="text-align:center">按站型</th></tr>
+      <tr><th>站型</th><th>总用电量(kWh)</th><th>平均日能耗</th><th>平均能效比</th><th>异常占比</th><th>联动</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <table class="tbl" style="flex:1;min-width:400px" id="bench-scenario">
+      <thead><tr><th colspan="6" style="text-align:center">按场景</th></tr>
+      <tr><th>场景</th><th>总用电量(kWh)</th><th>平均日能耗</th><th>平均能效比</th><th>异常占比</th><th>联动</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let distChart, trendChart;
+async function loadDist(){
+  const dim = document.getElementById('dim').value;
+  const d = await api('/api/stats/distribution?dim='+dim);
+  // 提示当前维度可以跳去哪
+  const dimMap = {
+    station_type: '点击站型数据 → 去数据管理看该站型全部记录',
+    device_type: '点击设备数据 → 去看板看设备能耗占比',
+    scenario: '点击场景数据 → 去看板看各场景能效比',
+    month: '点击月份 → 去看板看月度趋势'
+  };
+  document.getElementById('dim-hint').textContent = dimMap[dim] || '';
+
+  distChart = distChart || echarts.init(document.getElementById('chart-dist'));
+  distChart.setOption({
+    tooltip:{trigger:'axis'}, grid:{left:70,right:60,bottom:40},
+    xAxis:{type:'category', data:d.labels, axisLabel:{rotate:d.labels.length>6?30:0}},
+    yAxis:[{type:'value', name:'用电量(kWh)'},{type:'value', name:'记录数'}],
+    series:[
+      {name:'用电量合计', type:'bar', data:d.sums, itemStyle:{color:'#4da3ff'}, barMaxWidth:40,
+       emphasis:{itemStyle:{shadowBlur:10, shadowColor:'rgba(0,0,0,.3)'}}},
+      {name:'记录数', type:'line', yAxisIndex:1, data:d.counts, itemStyle:{color:'#f0a03c'}}
+    ], legend:{bottom:0}
+  }, true);
+  // 柱子点击跳转
+  const urlKey = dim;  // station_type / device_type / scenario
+  distChart.off('click');
+  distChart.on('click', function(p){
+    if(urlKey==='month') return;
+    window.open('/records?' + urlKey + '=' + encodeURIComponent(p.name), '_blank');
+  });
+}
+async function loadTrend(){
+  const d = await api('/api/stats/trend?gran='+document.getElementById('gran').value);
+  trendChart = trendChart || echarts.init(document.getElementById('chart-trend'));
+  trendChart.setOption({
+    tooltip:{trigger:'axis'}, grid:{left:70,right:60,bottom:40},
+    xAxis:{type:'category', data:d.labels, axisLabel:{rotate:d.labels.length>12?45:0}},
+    yAxis:[{type:'value', name:'总用电量(kWh)'},{type:'value', name:'平均日能耗'}],
+    series:[
+      {name:'总用电量', type:'line', data:d.total, smooth:true, areaStyle:{opacity:.12}, itemStyle:{color:'#34a06f'}},
+      {name:'平均日能耗', type:'line', yAxisIndex:1, data:d.avg, smooth:true, itemStyle:{color:'#e64545'}}
+    ], legend:{bottom:0}
+  }, true);
+}
+async function loadBench(){
+  const d = await api('/api/stats/benchmark');
+  const fill = (id, rows, urlKey) => {
+    document.querySelector(id+' tbody').innerHTML = rows.map(r=>{
+      const rHref = '/records?' + urlKey + '=' + encodeURIComponent(r.dim);
+      const aHref = '/anomaly';
+      const stHref = '/statistics?dim=' + urlKey;
+      return `<tr>
+        <td><a href="${rHref}" style="color:#1c4e8c">${r.dim}</a></td>
+        <td>${r.total_kwh}</td><td>${fmt(r.avg_daily)}</td>
+        <td>${fmt(r.avg_efficiency,4)}</td>
+        <td><span class="tag ${r.abnormal_ratio>10?'red':'green'}">${r.abnormal_ratio}%</span></td>
+        <td style="white-space:nowrap">
+          <a href="${rHref}" class="cross-link">数据</a>
+          <a href="${aHref}" class="cross-link">异常</a>
+          <a href="${stHref}" class="cross-link">分布</a>
+        </td></tr>`;
+    }).join('');
+  };
+  fill('#bench-type', d.data.station_type, 'station_type');
+  fill('#bench-scenario', d.data.scenario, 'scenario');
+}
+window.addEventListener('resize', ()=>{ distChart&&distChart.resize(); trendChart&&trendChart.resize(); });
+loadDist(); loadTrend(); loadBench();
+</script>
+{% endblock %}

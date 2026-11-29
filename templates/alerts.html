@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% set active = 'alerts' %}
+{% block page_title %}告警中心 — 异常处置与服务履约{% endblock %}
+{% block breadcrumb %}<span> / 系统管理 / 告警中心</span>{% endblock %}
+{% block quickbar %}
+<a href="/anomaly">⚠️ 运行异常识别</a>
+<a href="/records?abnormal=1">📋 查看异常数据</a>
+<a href="/strategy">💡 匹配节能策略</a>
+<a href="/tracking">📈 登记改造跟踪</a>
+<a href="/dashboard">📊 看板总览</a>
+{% endblock %}
+{% block content %}
+
+<!-- 顶部统计卡 -->
+<div id="alert-stats" style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap"></div>
+
+<div class="card">
+  <h3>告警列表
+    <button class="btn sm" onclick="generate()" id="btn-gen" style="margin-left:10px">🔄 自动生成新告警</button>
+  </h3>
+  <div class="form-row" style="flex-wrap:wrap">
+    <input class="ipt" id="q-station" placeholder="🔍 基站搜索" style="width:150px">
+    <select class="ipt" id="q-status" style="width:110px">
+      <option value="">全部状态</option>
+      <option value="pending">待处理</option><option value="processing">处理中</option>
+      <option value="resolved">已解决</option><option value="ignored">已忽略</option></select>
+    <select class="ipt" id="q-level" style="width:110px">
+      <option value="">全部级别</option>
+      <option value="critical">严重</option><option value="warning">警告</option><option value="info">提示</option></select>
+    <select class="ipt" id="q-scenario" style="width:110px">
+      <option value="">全部场景</option>
+      <option>商圈</option><option>高校</option><option>交通枢纽</option><option>住宅区</option><option>工业园区</option><option>旅游景区</option></select>
+    <select class="ipt" id="q-sla" style="width:120px">
+      <option value="">全部SLA</option>
+      <option value="overdue">已超时</option><option value="warn">即将超时</option></select>
+    <select class="ipt" id="q-social" style="width:140px">
+      <option value="">全部社会属性</option>
+      <option value="key">重点保障区域</option><option value="high">高影响用户</option></select>
+    <button class="btn" onclick="load()">查询</button>
+    <span style="margin-left:auto">批量：</span>
+    <button class="btn sm gray" onclick="batch('processing')">指派</button>
+    <button class="btn sm green" onclick="batch('resolve')">已解决</button>
+    <button class="btn sm red" onclick="batch('ignore')">忽略</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="tbl-wrap">
+  <table class="tbl" id="alert-tbl">
+    <thead><tr>
+      <th><input type="checkbox" id="chk-all" onclick="toggleAll(this)"></th>
+      <th>级别</th><th>告警标题</th><th>基站</th><th>站型/场景</th><th>设备类型</th>
+      <th>类型</th><th>社会属性</th><th>影响用户</th><th>SLA时限/剩余</th>
+      <th>状态</th><th>指派给</th>
+      <th>处理方案</th><th>跟踪</th><th>位置</th><th>创建时间</th><th>操作</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<!-- 处理弹窗 -->
+<div class="modal-mask" id="handle-modal">
+  <div class="modal" style="width:560px">
+    <h3 id="handle-title">处理告警</h3>
+    <div id="handle-body"></div>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('handle-modal')">取消</button>
+      <button class="btn green" onclick="doHandle()">确认更新</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let curAlert = null;
+const msg = document.getElementById('msg');
+const levelColor = {critical:'red', warning:'orange', info:'blue'};
+const statusColor = {pending:'red', processing:'orange', resolved:'green', ignored:'gray'};
+
+function toggleAll(el){ document.querySelectorAll('.chk').forEach(c=>c.checked=el.checked); }
+
+async function loadStats(){
+  const d = await api('/api/alerts/stats');
+  document.getElementById('alert-stats').innerHTML = `
+    <div class="kpi" style="flex:1;min-width:110px;border-left:3px solid #e64545">
+      <div class="num">${d.pending}</div><div class="lbl">待处理告警</div></div>
+    <div class="kpi" style="flex:1;min-width:110px;border-left:3px solid #f0a03c">
+      <div class="num">${d.processing}</div><div class="lbl">处理中</div></div>
+    <div class="kpi" style="flex:1;min-width:110px;border-left:3px solid #34a06f">
+      <div class="num">${d.resolved}</div><div class="lbl">已解决</div></div>
+    <div class="kpi" style="flex:1;min-width:110px;border-left:3px solid #4da3ff">
+      <div class="num">${d.resolution_rate}%</div><div class="lbl">解决率</div></div>
+    <div class="kpi" style="flex:1;min-width:110px">
+      <div class="num">${d.today_new}</div><div class="lbl">今日新增</div></div>
+    <div class="kpi" style="flex:1;min-width:110px">
+      <div class="num">${d.avg_resolve_days}天</div><div class="lbl">平均处理时长</div></div>
+    <div class="kpi" style="flex:1;min-width:120px;border-left:3px solid #c0392b;background:#fff6f6">
+      <div class="num" style="color:#c0392b">${d.overdue}</div><div class="lbl">SLA 已超时</div></div>
+    <div class="kpi" style="flex:1;min-width:120px;border-left:3px solid #7c5cd6">
+      <div class="num" style="color:#7c5cd6">${d.sla_rate}%</div><div class="lbl">SLA 按时达成率</div></div>
+    <div class="kpi" style="flex:1;min-width:120px;border-left:3px solid #e08a1e">
+      <div class="num" style="color:#e08a1e">${d.key_area_open}</div><div class="lbl">重点保障区域待处理</div></div>
+    <div class="kpi" style="flex:1;min-width:120px;border-left:3px solid #4da3ff">
+      <div class="num">${(d.affected_users||0).toLocaleString()}</div><div class="lbl">受影响用户（户）</div></div>`;
+}
+
+async function load(){
+  const p = new URLSearchParams();
+  ['status','level','alert_type','station','scenario','sla','social'].forEach(k=>{
+    const v = document.getElementById('q-'+k).value.trim();
+    if(v) p.set(k, v);
+  });
+  const d = await api('/api/alerts?'+p.toString());
+  document.querySelector('#alert-tbl tbody').innerHTML = d.data.map(a=>{
+    const recHref = a.record_id ? '/records?id=' + a.record_id : '';
+    const stratHref = a.strategy_id ? '/strategy?id=' + a.strategy_id : '/strategy';
+    const trackHref = a.tracking_id ? '/tracking?id=' + a.tracking_id : '/tracking';
+    return `<tr>
+      <td><input type="checkbox" class="chk" value="${a.id}"></td>
+      <td><span class="tag ${levelColor[a.level]||'blue'}">${a.level_cn}</span></td>
+      <td><b>${a.title}</b>${recHref?` <a href="${recHref}" class="cross-link">看原数据</a>`:''}</td>
+      <td><a href="/records?station=${encodeURIComponent(a.station_name)}" style="color:#1c4e8c">${a.station_name}</a></td>
+      <td>${a.station_type||'-'} / ${a.scenario||'-'}</td>
+      <td>${a.device_type||'-'}</td>
+      <td>${a.alert_type||'-'}</td>
+      <td><span class="tag ${a.social_tag.indexOf('重点保障')>=0?'orange':(a.social_tag.indexOf('民生')>=0?'green':'blue')}" style="font-size:11px">${a.social_tag}</span></td>
+      <td style="white-space:nowrap">${(a.impact_users||0).toLocaleString()} <span class="tag ${a.impact_level==='高'?'red':(a.impact_level==='中'?'orange':'gray')}" style="font-size:10px">${a.impact_level}</span></td>
+      <td style="font-size:11.5px;color:${a.sla_state==='已超时'?'#c0392b':(a.sla_state==='即将超时'?'#e08a1e':'#34a06f')}">
+        ${a.sla_hours}h · ${a.sla_state}<br><span style="color:#999">剩余 ${a.sla_remain}h</span></td>
+      <td><span class="tag ${statusColor[a.status]||'blue'}">${a.status_cn}</span></td>
+      <td>${a.assignee||'-'}</td>
+      <td>${a._strategy_name?`<a href="${stratHref}" style="color:#1c4e8c">${a._strategy_name}</a>`:'<span style="color:#aaa">未匹配</span>'}</td>
+      <td>${a._tracking_measure?`<a href="${trackHref}" style="color:#34a06f">${a._tracking_measure}</a>`:'<span style="color:#aaa">无</span>'}</td>
+      <td style="font-size:11px;color:#666">${a.district||''}${a.area||''}<br>
+        <span style="color:#999">${a.address||''}</span></td>
+      <td style="font-size:11px;color:#888">${a.created_at||''}</td>
+      <td style="white-space:nowrap">
+        <button class="btn sm" onclick='openHandle(${JSON.stringify(a)})'>处理</button>
+        ${a.status==='pending'?`<a href="/strategy?station=${encodeURIComponent(a.station_name)}" class="cross-link">策略</a>`:''}
+        ${a.status==='pending'?`<a href="/tracking" class="cross-link">改造</a>`:''}
+      </td></tr>`;
+  }).join('') || '<tr><td colspan="17" style="text-align:center;color:#999;padding:30px">暂无告警，系统健康 ✓</td></tr>';
+}
+
+async function generate(){
+  document.getElementById('btn-gen').disabled = true;
+  const d = await api('/api/alerts/generate','POST');
+  document.getElementById('btn-gen').disabled = false;
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok){ load(); loadStats(); }
+}
+
+function batch(action){
+  const ids = [...document.querySelectorAll('.chk:checked')].map(c=>+c.value);
+  if(!ids.length){ showMsg(msg,false,'请勾选告警'); return; }
+  let body = {ids, action};
+  if(action==='processing'){
+    const name = prompt('指派给（用户名）：', '运维组');
+    if(!name) return;
+    body.assignee = name;
+  }
+  if(!confirm(`确定将 ${ids.length} 条告警标记为 ${({processing:'处理中',resolve:'已解决',ignore:'已忽略'})[action]}？`)) return;
+  const d = await api('/api/alerts/batch_status','POST',body);
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok){ load(); loadStats(); }
+}
+
+// ============ 处理弹窗 ============
+function openHandle(a){
+  curAlert = a;
+  document.getElementById('handle-title').textContent = '处理告警 #' + a.id + ' — ' + a.title;
+  document.getElementById('handle-body').innerHTML = `
+    <div style="background:#f5f7fa;padding:12px;border-radius:6px;margin-bottom:12px;font-size:13px">
+      <div><span style="color:#888">级别：</span><span class="tag ${levelColor[a.level]||'blue'}">${a.level_cn}</span>
+           <span style="color:#888;margin-left:10px">状态：</span><span class="tag ${statusColor[a.status]||'blue'}">${a.status_cn}</span></div>
+      <div style="margin-top:6px"><span style="color:#888">基站：</span><b>${a.station_name}</b>
+           （${a.station_type||'-'}/${a.scenario||'-'}）</div>
+      <div><span style="color:#888">设备：</span>${a.device_type||'-'}　<span style="color:#888">类型：</span>${a.alert_type||'-'}</div>
+      <div style="margin-top:6px"><span style="color:#888">社会属性：</span><b style="color:#c0392b">${a.social_tag}</b>
+           <span style="color:#888;margin-left:10px">影响用户：</span><b>${(a.impact_users||0).toLocaleString()} 户</b>
+           <span class="tag ${a.impact_level==='高'?'red':(a.impact_level==='中'?'orange':'gray')}" style="font-size:10px">${a.impact_level}影响</span></div>
+      <div><span style="color:#888">现场位置：</span>${(a.district||'')+(a.area||'')} ${a.address||''}</div>
+      <div><span style="color:#888">SLA 承诺：</span><b style="color:${a.sla_state==='已超时'?'#c0392b':'#1c4e8c'}">${a.sla_hours} 小时内处置</b>
+           （截止 ${a.sla_deadline}，剩余 ${a.sla_remain} 小时 · ${a.sla_state}）</div>
+      <div style="margin-top:8px;background:#fff8ec;border-left:3px solid #e08a1e;padding:8px 10px;color:#8a5b10;font-size:12.5px">
+        ${a.level==='critical'
+          ? '【一级响应预案】15 分钟内远程核验，1 小时内派单到场，4 小时内恢复；同步通知属地网格与重点客户经理，必要时启动应急通信车。'
+          : (a.level==='warning'
+            ? '【二级响应预案】2 小时内远程排查，24 小时内完成处置；涉及居民区/学校/交通枢纽须提前告知，避免集中投诉。'
+            : '【三级响应预案】72 小时内纳入计划性整治，结合节能改造一并处理，减少重复上站。')}
+      </div>
+      ${a.detail?`<div style="margin-top:8px;color:#555;white-space:pre-wrap;border-left:3px solid #4da3ff;padding-left:8px">${a.detail}</div>`:''}
+    </div>
+    <div class="form-line"><label>处理状态</label>
+      <select id="h-status">
+        <option value="pending">待处理</option>
+        <option value="processing">处理中</option>
+        <option value="resolved">已解决</option>
+        <option value="ignored">已忽略</option>
+      </select></div>
+    <div class="form-line"><label>指派给</label><input id="h-assignee" value="${a.assignee||''}" placeholder="如：运维组/张三"></div>
+    <div class="form-line"><label>追加处理备注</label>
+      <textarea id="h-note" rows="2" placeholder="记录处理过程..."></textarea></div>
+    <div style="font-size:12px;color:#888;margin-top:4px">
+      📎 关联联动：
+      <a href="/records?station=${encodeURIComponent(a.station_name)}" target="_blank" class="cross-link">📋 查看原始数据</a>
+      <a href="/strategy?station=${encodeURIComponent(a.station_name)}" target="_blank" class="cross-link">💡 匹配节能策略</a>
+      <a href="/tracking" target="_blank" class="cross-link">📈 登记改造跟踪</a>
+      <a href="/anomaly" target="_blank" class="cross-link">⚠️ 异常识别</a>
+    </div>`;
+  document.getElementById('h-status').value = a.status;
+  openModal('handle-modal');
+}
+
+async function doHandle(){
+  const d = await api('/api/alerts/update','POST',{
+    id: curAlert.id,
+    status: document.getElementById('h-status').value,
+    assignee: document.getElementById('h-assignee').value.trim() || null,
+    detail_note: document.getElementById('h-note').value.trim() || null
+  });
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok){ closeModal('handle-modal'); load(); loadStats(); }
+}
+
+load(); loadStats();
+// 每隔60秒自动刷新统计（实时感知新告警）
+setInterval(loadStats, 60000);
+</script>
+{% endblock %}

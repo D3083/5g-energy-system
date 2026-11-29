@@ -1,0 +1,236 @@
+{% extends 'base.html' %}
+{% block title %}API 小助手{% endblock %}
+{% block page_title %}🧑‍💻 API 小助手{% endblock %}
+{% block breadcrumb %} / 系统管理 / API 小助手{% endblock %}
+{% block quickbar %}
+<a href="/api/docs" target="_blank">📘 完整接口文档</a>
+<a href="/api/v1/health" target="_blank">❤️ 健康检查</a>
+<a href="/dashboard">📊 可视化看板</a>
+{% endblock %}
+{% block content %}
+<style>
+.sc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px}
+.sc-card{background:#fff;border:1px solid #e3e8ef;border-radius:8px;padding:14px;cursor:pointer;
+  transition:all .15s;border-left:4px solid #1c4e8c}
+.sc-card:hover{border-color:#1c4e8c;box-shadow:0 2px 10px rgba(28,78,140,.12);transform:translateY(-1px)}
+.sc-card.on{background:#f0f5ff;border-color:#1c4e8c}
+.sc-card .t{font-size:14px;font-weight:bold;color:#1c4e8c}
+.sc-card .d{font-size:12px;color:#888;margin-top:5px;line-height:1.6}
+.kpi-lite{display:flex;gap:10px;flex-wrap:wrap}
+.kpi-lite div{flex:1;min-width:120px;background:#f7f9fc;border-radius:6px;padding:10px 12px}
+.kpi-lite span{font-size:12px;color:#888}
+.kpi-lite b{display:block;font-size:17px;color:#1c4e8c;margin-top:3px}
+pre.out{background:#1e1e1e;color:#dcdcdc;padding:12px;border-radius:6px;font-size:12px;
+  max-height:380px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.code{background:#f5f7fa;border:1px solid #e3e8ef;border-radius:6px;padding:10px;
+  font-family:Consolas,Monaco,monospace;font-size:12px;white-space:pre-wrap;color:#333;position:relative}
+.copy{position:absolute;right:8px;top:8px;font-size:11px;padding:2px 8px}
+</style>
+
+<div class="card">
+  <div class="card-title">你好，{{ owner }}</div>
+  <div style="font-size:12px;color:#666;line-height:1.9;margin-bottom:10px">
+    这是你的 API 使用工作台。选一个场景，填好参数点「执行」，就能直接调用系统接口并看到结果。
+    需要把数据接到自己的脚本或第三方系统时，在下方「我的密钥」里自助创建 Key（每人最多 {{ max_keys }} 个）。
+  </div>
+  <div class="kpi-lite">
+    <div><span>我的可用接口</span><b>{{ endpoint_count }} 个</b></div>
+    <div><span>我的活跃密钥</span><b id="k-active">–</b></div>
+    <div><span>密钥上限</span><b>{{ max_keys }} 个</b></div>
+    <div><span>单密钥限流</span><b>120 次/分</b></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">第一步：选择你要做的事</div>
+  <div class="sc-grid" id="sc-grid"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">第二步：填参数并执行</div>
+  <div id="param-box" style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end">
+    <div style="color:#aaa;font-size:12px">请先在上面选择一个场景</div>
+  </div>
+  <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <button class="btn" onclick="run()">▶ 执行</button>
+    <span style="font-size:12px;color:#888">调用身份：当前登录账号（{{ owner }}，{{ '管理员' if role=='admin' else '普通用户' }}）</span>
+  </div>
+  <pre class="out" id="out" style="margin-top:12px">// 执行结果会显示在这里</pre>
+</div>
+
+<div class="card">
+  <div class="card-title">我的密钥
+    <span style="font-weight:normal;font-size:12px;color:#888;margin-left:8px">用于在脚本或第三方系统中调用，明文仅创建时显示一次</span>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+    <div class="form-line" style="margin:0"><label>用途名称</label><input id="k-name" placeholder="如：我的监控脚本"></div>
+    <div class="form-line" style="margin:0"><label>有效期（天）</label>
+      <input id="k-days" type="number" value="30" min="1" max="{{ max_days }}" style="width:100px"></div>
+    <button class="btn" onclick="createKey()">创建密钥</button>
+  </div>
+  <div class="msg" id="k-msg" style="display:none"></div>
+  <div style="gap:8px;align-items:center;margin-top:8px;display:none" id="k-new">
+    <input id="k-key" readonly style="flex:1;font-family:Consolas,monospace;font-size:12px">
+    <button class="btn sm" onclick="copyKey()">复制</button>
+  </div>
+  <div class="tbl-wrap" style="margin-top:12px">
+    <table class="tbl">
+      <thead><tr><th>名称</th><th>前缀</th><th>状态</th><th>创建时间</th><th>最近使用</th><th>到期</th><th>操作</th></tr></thead>
+      <tbody id="k-body"><tr><td colspan="7" style="text-align:center;color:#aaa">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">我的最近调用</div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态码</th><th>耗时</th></tr></thead>
+      <tbody id="h-body"><tr><td colspan="5" style="text-align:center;color:#aaa">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const SCENARIOS = [
+  {key:'summary', icon:'📊', title:'看清家底', desc:'查系统 KPI：总能耗、电费、碳排放、异常率、告警解决率',
+   method:'GET', path:'/api/v1/stats/summary', params:[
+     {name:'days', label:'统计天数', type:'number', value:30}]},
+  {key:'anomaly', icon:'⚠️', title:'找异常站点', desc:'列出当前被标红的异常站点及偏离情况',
+   method:'GET', path:'/api/v1/anomalies', params:[]},
+  {key:'strategy', icon:'💡', title:'要节能方案', desc:'批量给出节能策略推荐与节电率、节电收益估算',
+   method:'GET', path:'/api/v1/strategies/recommend-all', params:[
+     {name:'scope', label:'范围', type:'select', value:'abnormal', options:['abnormal','all']}]},
+  {key:'forecast', icon:'🔮', title:'看能耗趋势', desc:'未来若干天能耗预测，含 95% 置信区间与 MAPE',
+   method:'GET', path:'/api/v1/forecast', params:[
+     {name:'horizon', label:'预测天数', type:'number', value:7},
+     {name:'history_days', label:'历史样本天数', type:'number', value:60}]},
+  {key:'station', icon:'🏥', title:'单站体检', desc:'指定基站 ID，返回能耗结构、异常、告警与推荐',
+   method:'GET', path:'/api/v1/stations/{id}/profile', params:[
+     {name:'id', label:'基站 ID', type:'number', value:1},
+     {name:'days', label:'分析天数', type:'number', value:30}], inPath:true},
+  {key:'bid', icon:'🔍', title:'按站型对标', desc:'不同站型/场景的能耗与能效横向比较',
+   method:'GET', path:'/api/v1/stats/benchmark', params:[]},
+];
+let current = null;
+
+function renderScenarios(){
+  document.getElementById('sc-grid').innerHTML = SCENARIOS.map(s =>
+    `<div class="sc-card" data-k="${s.key}" onclick="selectScenario('${s.key}')">
+       <div class="t">${s.icon} ${s.title}</div><div class="d">${s.desc}</div>
+     </div>`).join('');
+}
+
+function selectScenario(k){
+  current = SCENARIOS.find(s => s.key === k);
+  document.querySelectorAll('.sc-card').forEach(e => e.classList.toggle('on', e.dataset.k === k));
+  const box = document.getElementById('param-box');
+  if(!current.params.length){
+    box.innerHTML = '<div style="font-size:12px;color:#888">该场景无需参数，直接点「执行」</div>';
+    return;
+  }
+  box.innerHTML = current.params.map(p => {
+    const input = p.type === 'select'
+      ? `<select id="p-${p.name}" style="min-width:120px">${p.options.map(o =>
+          `<option value="${o}" ${o===p.value?'selected':''}>${o}</option>`).join('')}</select>`
+      : `<input id="p-${p.name}" type="${p.type}" value="${p.value}" style="min-width:110px">`;
+    return `<div class="form-line" style="margin:0"><label>${p.label}</label>${input}</div>`;
+  }).join('');
+}
+
+function buildUrl(){
+  if(!current) return null;
+  let path = current.path;
+  const qs = [];
+  current.params.forEach(p => {
+    const el = document.getElementById('p-' + p.name);
+    const v = el ? el.value.trim() : '';
+    if(current.inPath && p.name === 'id'){ path = path.replace('{id}', v || '1'); }
+    else if(v) { qs.push(encodeURIComponent(p.name) + '=' + encodeURIComponent(v)); }
+  });
+  return path + (qs.length ? '?' + qs.join('&') : '');
+}
+
+async function run(){
+  const url = buildUrl();
+  if(!url){ alert('请先选择一个场景'); return; }
+  const out = document.getElementById('out');
+  out.textContent = '请求中…';
+  try{
+    const t0 = performance.now();
+    const r = await fetch(url, {credentials:'same-origin'});
+    const cost = Math.round(performance.now() - t0);
+    const d = await r.json();
+    out.textContent = `HTTP ${r.status}  ${cost}ms  ${url}\n\n` + JSON.stringify(d, null, 2);
+    loadHistory();
+  }catch(e){ out.textContent = '请求失败：' + e; }
+}
+
+async function loadKeys(){
+  const r = await fetch('/assistant/keys', {credentials:'same-origin'});
+  const d = await r.json();
+  document.getElementById('k-active').textContent = (d.active || 0) + ' 个';
+  const body = document.getElementById('k-body');
+  if(!d.data || !d.data.length){
+    body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#aaa">还没有密钥，创建一个试试</td></tr>';
+    return;
+  }
+  body.innerHTML = d.data.map(t => `<tr>
+    <td>${t.name}</td><td style="font-family:Consolas,monospace">${t.prefix}…</td>
+    <td style="color:${t.status==='active'?'#2e9e5b':'#c0392b'}">${t.status==='active'?'启用':'已吊销'}</td>
+    <td>${t.created_at||''}</td><td>${t.last_used||'—'}</td><td>${t.expires_at||'长期'}</td>
+    <td>${t.status==='active'
+        ? `<button class="btn sm red" onclick="revokeKey(${t.id})">吊销</button>` : '—'}</td>
+  </tr>`).join('');
+}
+
+async function createKey(){
+  const name = document.getElementById('k-name').value.trim();
+  if(!name){ alert('请填写用途名称'); return; }
+  const r = await fetch('/assistant/keys', {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({name, expires_days: Number(document.getElementById('k-days').value || 30)})});
+  const d = await r.json();
+  const msg = document.getElementById('k-msg');
+  msg.style.display = 'block';
+  if(!d.ok){ msg.style.color = '#c0392b'; msg.textContent = d.msg; return; }
+  msg.style.color = '#2e9e5b'; msg.textContent = d.msg;
+  const box = document.getElementById('k-new');
+  box.style.display = 'flex';
+  document.getElementById('k-key').value = d.data.api_key;
+  loadKeys();
+}
+
+function copyKey(){
+  const el = document.getElementById('k-key');
+  el.select(); document.execCommand('copy'); alert('已复制到剪贴板');
+}
+
+async function revokeKey(id){
+  if(!confirm('吊销后该密钥立即失效，确定继续？')) return;
+  const r = await fetch('/assistant/keys/' + id, {method:'DELETE', credentials:'same-origin'});
+  const d = await r.json();
+  if(!d.ok) alert(d.msg);
+  loadKeys();
+}
+
+async function loadHistory(){
+  const r = await fetch('/assistant/history', {credentials:'same-origin'});
+  const d = await r.json();
+  const body = document.getElementById('h-body');
+  if(!d.data || !d.data.length){
+    body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#aaa">暂无调用记录</td></tr>';
+    return;
+  }
+  body.innerHTML = d.data.map(x => `<tr>
+    <td>${x.created_at||''}</td><td>${x.method}</td>
+    <td style="font-family:Consolas,monospace;font-size:12px">${x.path}</td>
+    <td style="color:${x.status_code>=400?'#c0392b':'#2e9e5b'}">${x.status_code}</td>
+    <td>${x.cost_ms} ms</td></tr>`).join('');
+}
+
+renderScenarios(); loadKeys(); loadHistory();
+</script>
+{% endblock %}

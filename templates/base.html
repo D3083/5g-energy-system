@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}5G基站能耗智能决策系统{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<script src="{{ url_for('static', filename='js/echarts.min.js') }}"></script>
+<style>
+.quick-bar{display:flex;gap:6px;flex-wrap:wrap;padding:10px 18px;background:#f0f5ff;border-bottom:1px solid #dbe6f5;font-size:12px}
+.quick-bar a,.quick-bar button{padding:3px 10px;background:#fff;border:1px solid #c7d7ee;border-radius:12px;color:#1c4e8c;text-decoration:none;font:inherit;cursor:pointer}
+.quick-bar a:hover,.quick-bar button:hover{background:#1c4e8c;color:#fff;border-color:#1c4e8c}
+.breadcrumb{padding:6px 18px;font-size:12px;color:#888;background:#fafbfc;border-bottom:1px solid #eef0f3}
+.breadcrumb a{color:#1c4e8c;text-decoration:none}
+.breadcrumb a:hover{text-decoration:underline}
+.cross-link{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;background:#eef5ff;border-radius:10px;font-size:12px;color:#1c4e8c;text-decoration:none;border:1px solid #c7d7ee}
+.cross-link:hover{background:#1c4e8c;color:#fff;border-color:#1c4e8c;text-decoration:none}
+.cross-link::before{content:'↗';font-size:11px}
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="sidebar">
+    <div class="logo">5G基站能耗特征分析<br>与节能降耗智能决策系统</div>
+    <div class="nav-group">数据总览</div>
+    <a class="nav-item {% if active=='dashboard' %}active{% endif %}" href="/dashboard">📊 可视化看板</a>
+    <div class="nav-group">数据管理</div>
+    <a class="nav-item {% if active=='import' %}active{% endif %}" href="/import">📥 数据入库</a>
+    <a class="nav-item {% if active=='records' %}active{% endif %}" href="/records">📋 能耗数据管理</a>
+    <div class="nav-group">分析与决策</div>
+    <a class="nav-item {% if active=='profile' %}active{% endif %}" href="/profile">🔬 能耗特征画像</a>
+    <a class="nav-item {% if active=='anomaly' %}active{% endif %}" href="/anomaly">⚠️ 异常识别评估</a>
+    <a class="nav-item {% if active=='strategy' %}active{% endif %}" href="/strategy">💡 节能策略推荐</a>
+    <a class="nav-item {% if active=='tracking' %}active{% endif %}" href="/tracking">📈 成效跟踪核算</a>
+    <a class="nav-item {% if active=='statistics' %}active{% endif %}" href="/statistics">📉 能耗统计分析</a>
+    <div class="nav-group">系统管理</div>
+    <a class="nav-item {% if active=='alerts' %}active{% endif %}" href="/alerts">🔔 告警中心
+      <span id="alert-badge" style="display:none;margin-left:auto;background:#e64545;color:#fff;font-size:11px;padding:1px 6px;border-radius:10px;font-weight:bold">0</span>
+    </a>
+    <a class="nav-item {% if active=='timeline' %}active{% endif %}" href="/timeline">📅 运维时间线</a>
+    <a class="nav-item {% if active=='cost' %}active{% endif %}" href="/cost">💼 成本收益核算</a>
+    <a class="nav-item {% if active=='reports' %}active{% endif %}" href="/reports">📑 报表与日志</a>
+    <a class="nav-item {% if active=='api_assistant' %}active{% endif %}" href="/assistant">🧑‍💻 API 小助手</a>
+    {% if session.get('role')=='admin' %}
+    <a class="nav-item {% if active=='api_admin' %}active{% endif %}" href="/admin/api">🛠️ API 接口管理</a>
+    {% endif %}
+    <a class="nav-item {% if active=='api' %}active{% endif %}" href="/api/docs">📘 接口文档</a>
+    {% if session.get('role')=='admin' %}
+    <a class="nav-item {% if active=='users' %}active{% endif %}" href="/users">👥 账号管理</a>
+    {% endif %}
+
+    <!-- 侧边栏底部：快速操作提示 -->
+    <div style="margin-top:auto;padding:14px 10px;border-top:1px solid #e5e7eb;font-size:11px;color:#888;line-height:1.8">
+      <div style="font-weight:bold;color:#555;margin-bottom:4px">💡 快速指引</div>
+      <div>首次使用 → <a href="/import" style="color:#1c4e8c">先导入数据</a></div>
+      <div>异常排查 → <a href="/anomaly" style="color:#1c4e8c">异常识别</a> → <a href="/records" style="color:#1c4e8c">数据管理复核</a></div>
+      <div>节能推进 → <a href="/strategy" style="color:#1c4e8c">策略推荐</a> → <a href="/tracking" style="color:#1c4e8c">成效跟踪</a></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="page-title">{% block page_title %}{% endblock %}</div>
+      <div class="user-info">
+        {{ session.get('username') }}（{{ '管理员' if session.get('role')=='admin' else '普通用户' }}）
+        <a onclick="openModal('pwd-modal')">修改密码</a>
+        <a href="/logout">退出登录</a>
+      </div>
+    </div>
+
+    <!-- 面包屑导航 -->
+    <div class="breadcrumb">
+      <a href="/dashboard">首页</a>
+      {% block breadcrumb %}{% endblock %}
+    </div>
+
+    <!-- 快速跳转栏（每个页面不同） -->
+    <div class="quick-bar">
+      {% block quickbar %}
+      <!-- 通用快捷操作 -->
+      <a href="/dashboard">📊 看板总览</a>
+      <a href="/records">📋 查看能耗数据</a>
+      <a href="/anomaly">⚠️ 异常识别</a>
+      <a href="/strategy">💡 节能推荐</a>
+      <a href="/tracking">📈 成效跟踪</a>
+      {% endblock %}
+    </div>
+
+    <div class="content">
+      {% block content %}{% endblock %}
+    </div>
+  </div>
+</div>
+
+<!-- 修改密码弹窗 -->
+<div class="modal-mask" id="pwd-modal">
+  <div class="modal">
+    <h3>修改密码</h3>
+    <div class="msg" id="pwd-msg" style="display:none"></div>
+    <form id="pwd-form">
+      <div class="form-line"><label>原密码</label><input type="password" name="old_password" required></div>
+      <div class="form-line"><label>新密码</label><input type="password" name="new_password" required></div>
+      <div class="form-line"><label>确认新密码</label><input type="password" name="new_password2" required></div>
+      <div class="modal-foot">
+        <button type="button" class="btn gray" onclick="closeModal('pwd-modal')">取消</button>
+        <button type="submit" class="btn">确认修改</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+<script>
+// 侧边栏告警徽章：所有页面都自动刷新
+(async function refreshAlertBadge(){
+  try{
+    const d = await api('/api/alerts/stats');
+    const b = document.getElementById('alert-badge');
+    if(b && d.pending){ b.textContent = d.pending; b.style.display = 'inline-block'; }
+    else if(b){ b.style.display = 'none'; }
+  }catch(e){}
+  // 每30秒刷新一次
+  setTimeout(refreshAlertBadge, 30000);
+})();
+</script>
+{% block script %}{% endblock %}
+</body>
+</html>

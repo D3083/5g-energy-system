@@ -1,0 +1,336 @@
+{% extends "base.html" %}
+{% set active = 'cost' %}
+{% block page_title %}能源成本收益核算 — 投资·收益·回收期·NPV·ROI{% endblock %}
+{% block breadcrumb %}<span> / 系统管理 / 成本收益</span>{% endblock %}
+{% block quickbar %}
+<a href="/tracking">📈 改造跟踪（原始数据）</a>
+<a href="/strategy">💡 节能策略（预估投资）</a>
+<a href="/alerts">🔔 告警中心</a>
+<a href="/dashboard">📊 看板总览</a>
+<a href="/reports">📑 导出财务报表</a>
+{% endblock %}
+{% block content %}
+
+<div class="card">
+  <h3>成本核算参数配置</h3>
+  <div class="form-row" style="flex-wrap:wrap">
+    <label>电价 (元/kWh) <input class="ipt" id="c-price" value="{{ cfg.price }}" style="width:90px"></label>
+    <label>人工成本 (元/站) <input class="ipt" id="c-labor" value="{{ cfg.labor_cost }}" style="width:100px"></label>
+    <label>设备寿命 (年) <input class="ipt" id="c-life" value="{{ cfg.equipment_life }}" style="width:80px"></label>
+    <label>年折旧率 <input class="ipt" id="c-dep" value="{{ cfg.depreciation_rate }}" style="width:80px"></label>
+    <label>折现率 (年化) <input class="ipt" id="c-disc" value="{{ cfg.discount_rate }}" style="width:80px"></label>
+    <label>年维护率 <input class="ipt" id="c-maint" value="{{ cfg.maintenance_rate }}" style="width:80px"></label>
+    <label>碳因子 (kg/kWh) <input class="ipt" id="c-carbon" value="{{ cfg.carbon_factor }}" style="width:90px"></label>
+    <button class="btn" onclick="saveConfig()">💾 保存参数</button>
+    <button class="btn green" onclick="load()">🔄 重新计算</button>
+    <span id="cfg-msg" style="margin-left:auto"></span>
+  </div>
+  <div class="form-row" style="flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #e5eaf1">
+    <b style="color:#1c4e8c;font-size:13px">社会成本与民生参数</b>
+    <label>碳价 (元/吨) <input class="ipt" id="c-carbonp" value="{{ cfg.carbon_price }}" style="width:90px"></label>
+    <label>绿电占比 <input class="ipt" id="c-renew" value="{{ cfg.renewable_ratio }}" style="width:80px"></label>
+    <label>单站年停电 (小时) <input class="ipt" id="c-outage" value="{{ cfg.outage_hours_year }}" style="width:90px"></label>
+    <label>停电损失 (元/户·小时) <input class="ipt" id="c-outloss" value="{{ cfg.outage_loss_per_user }}" style="width:110px"></label>
+    <label>万用户月投诉 (件) <input class="ipt" id="c-compl" value="{{ cfg.complaint_rate }}" style="width:100px"></label>
+    <label>单件投诉成本 (元) <input class="ipt" id="c-complc" value="{{ cfg.complaint_cost }}" style="width:100px"></label>
+    <label>严重告警超时违约金 (元/单) <input class="ipt" id="c-slapen" value="{{ cfg.sla_penalty }}" style="width:120px"></label>
+    <label>年重大保障次数 <input class="ipt" id="c-keyt" value="{{ cfg.key_event_times }}" style="width:90px"></label>
+    <label>单站单次保障 (元) <input class="ipt" id="c-keyc" value="{{ cfg.key_event_cost }}" style="width:100px"></label>
+  </div>
+</div>
+
+<div class="card">
+  <h3>运营成本分析
+    <span style="font-size:12px;color:#888;font-weight:normal">
+      （广西分时电价 + 需量电费 + 力调电费 + 运维人工 + 场地租费 → 单站成本 / 单GB成本）</span></h3>
+  <div class="form-row" style="flex-wrap:wrap">
+    <label>统计周期
+      <select class="ipt" id="op-days" onchange="loadOperating()">
+        <option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option>
+      </select></label>
+    <label>分组维度
+      <select class="ipt" id="op-group" onchange="loadOperating()">
+        <option value="station_type">按站型</option><option value="scenario">按场景</option><option value="district">按城区</option>
+      </select></label>
+    <button class="btn" onclick="snapshot()">📸 生成成本快照</button>
+    <span id="op-msg" style="font-size:12px;margin-left:8px"></span>
+  </div>
+  <div id="op-kpi" style="display:flex;gap:12px;margin:10px 0;flex-wrap:wrap"></div>
+  <div class="chart-row">
+    <div class="card" style="flex:1;border:1px solid #eef0f3;box-shadow:none">
+      <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">分项成本构成</h4>
+      <div id="chart-op-cost" class="chart" style="height:280px"></div>
+    </div>
+    <div class="card" style="flex:1;border:1px solid #eef0f3;box-shadow:none">
+      <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">分组单GB成本（元/GB）</h4>
+      <div class="chart" id="chart-op-gb" style="height:280px"></div>
+    </div>
+  </div>
+  <div class="tbl-wrap">
+  <table class="tbl" id="op-tbl">
+    <thead><tr><th>基站</th><th>站型</th><th>场景</th><th>城区</th><th>用电量(kWh)</th>
+      <th>电费(元)</th><th>需量(元)</th><th>力调(元)</th><th>运维(元)</th><th>租费(元)</th>
+      <th>总成本(元)</th><th>社会成本(元)</th><th>综合成本(元)</th><th>流量(GB)</th>
+      <th>单GB成本</th><th>综合单GB</th><th>节电收益(元)</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+  <div style="margin-top:12px">
+    <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">历史成本快照（自动留存）</h4>
+    <div class="tbl-wrap">
+    <table class="tbl" id="snap-tbl">
+      <thead><tr><th>日期</th><th>基站数</th><th>总用电(kWh)</th><th>总成本(元)</th>
+        <th>单GB成本</th><th>社会成本(元)</th><th>综合成本(元)</th>
+        <th>节电量(kWh)</th><th>节电收益(元)</th><th>碳减排(kg)</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    </div>
+  </div>
+</div>
+
+<!-- KPI 汇总 -->
+<div id="cost-kpi" style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap"></div>
+
+<div class="chart-row">
+  <div class="card" style="flex:2">
+    <h3>累计现金流（初始投资为负）
+      <a href="/reports" class="cross-link" style="margin-left:8px">导出完整报表</a></h3>
+    <div id="chart-cf" class="chart" style="height:340px"></div>
+  </div>
+  <div class="card" style="flex:1">
+    <h3>TOP10 改造 ROI 排名
+      <a href="/tracking" class="cross-link" style="margin-left:8px">查看全部改造</a></h3>
+    <div id="chart-roi" class="chart" style="height:340px"></div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>各改造项目成本收益明细
+    <a href="/strategy" class="cross-link" style="margin-left:8px">去策略推荐新改造</a></h3>
+  <div class="tbl-wrap">
+  <table class="tbl" id="cost-tbl">
+    <thead><tr>
+      <th>基站</th><th>场景</th><th>改造措施</th><th>实施日期</th>
+      <th>年节电量(kWh)</th><th>年节电收益(元)</th><th>年碳减排(kg)</th>
+      <th>总投资(元)</th><th>年净收益(元)</th>
+      <th>回收期(年)</th><th>5年ROI</th><th>NPV(元)</th><th>状态</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let cfChart, roiChart;
+async function saveConfig(){
+  const d = await api('/api/cost/config','POST',{
+    price:g('c-price'), labor_cost:g('c-labor'), equipment_life:g('c-life'),
+    depreciation_rate:g('c-dep'), discount_rate:g('c-disc'),
+    maintenance_rate:g('c-maint'), carbon_factor:g('c-carbon'),
+    carbon_price:g('c-carbonp'), renewable_ratio:g('c-renew'),
+    outage_hours_year:g('c-outage'), outage_loss_per_user:g('c-outloss'),
+    complaint_rate:g('c-compl'), complaint_cost:g('c-complc'),
+    sla_penalty:g('c-slapen'), key_event_times:g('c-keyt'), key_event_cost:g('c-keyc')
+  });
+  showMsg(document.getElementById('cfg-msg'), d.ok, d.msg);
+  if(d.ok) load();
+}
+function g(id){ return document.getElementById(id).value.trim(); }
+
+async function load(){
+  const d = await api('/api/cost/analysis');
+  const s = d.summary;
+
+  // KPI 汇总
+  document.getElementById('cost-kpi').innerHTML = `
+    <div class="kpi" style="flex:1;min-width:140px">
+      <div class="num">${s.project_count}</div><div class="lbl">改造项目数</div></div>
+    <div class="kpi" style="flex:1;min-width:160px;border-left:3px solid #e64545">
+      <div class="num">¥ ${s.total_investment.toLocaleString()}</div><div class="lbl">总投资</div></div>
+    <div class="kpi" style="flex:1;min-width:160px;border-left:3px solid #34a06f">
+      <div class="num">¥ ${s.annual_revenue.toLocaleString()}</div><div class="lbl">年节电收益</div></div>
+    <div class="kpi" style="flex:1;min-width:160px;border-left:3px solid #4da3ff">
+      <div class="num">¥ ${s.annual_net_profit.toLocaleString()}</div><div class="lbl">年净收益（扣折旧/维护）</div></div>
+    <div class="kpi" style="flex:1;min-width:140px">
+      <div class="num">${s.total_carbon_saved.toLocaleString()} kg</div><div class="lbl">年碳减排</div></div>
+    <div class="kpi" style="flex:1;min-width:140px">
+      <div class="num">${s.avg_payback ? s.avg_payback+' 年' : '—'}</div><div class="lbl">平均投资回收期</div></div>
+    <div class="kpi" style="flex:1;min-width:140px">
+      <div class="num" style="color:${s.total_npv>=0?'#34a06f':'#e64545'}">¥ ${s.total_npv.toLocaleString()}</div><div class="lbl">总NPV（${d.config.equipment_life}年）</div></div>
+    <div class="kpi" style="flex:1;min-width:140px">
+      <div class="num">${s.avg_roi_5yr ? s.avg_roi_5yr+'%' : '—'}</div><div class="lbl">平均5年ROI</div></div>`;
+
+  // 现金流图
+  const cf = d.cashflow;
+  cfChart = cfChart || echarts.init(document.getElementById('chart-cf'));
+  cfChart.setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'},
+      formatter:function(ps){
+        let out = `<b>第${ps[0].axisValue}年</b><br/>`;
+        ps.forEach(p=>{
+          out += `${p.marker}${p.seriesName}: <b>¥ ${p.value.toLocaleString()}</b><br/>`;
+        });
+        return out;
+      }},
+    legend:{bottom:0, data:['年度收支','累计现金流']},
+    grid:{left:80, right:80, top:20, bottom:50},
+    xAxis:{type:'category', data: cf.map(c=>c.year===0?'初始':('第'+c.year+'年'))},
+    yAxis:{type:'value', name:'元', axisLabel:{formatter:function(v){return (v>=0?'+':'')+v.toLocaleString();}}},
+    series:[
+      {name:'年度收支', type:'bar', data: cf.map(c=>({value:c.amount, itemStyle:{color:c.type==='invest'?'#e64545':'#34a06f', borderRadius:[4,4,0,0]}})),
+       label:{show:true, position:'top', formatter:p=>p.value>=0?'+¥'+p.value.toLocaleString():'¥'+p.value.toLocaleString()}},
+      {name:'累计现金流', type:'line', yAxisIndex:0, smooth:true,
+       data: cf.map((c,i)=>cf.slice(0,i+1).reduce((a,b)=>a+b.amount,0)),
+       itemStyle:{color:'#1c4e8c'}, lineStyle:{width:3},
+       areaStyle:{opacity:0.08},
+       label:{show:true, formatter:p=>'¥'+p.value.toLocaleString(), fontSize:10}}
+    ]
+  }, true);
+
+  // ROI 排名图
+  roiChart = roiChart || echarts.init(document.getElementById('chart-roi'));
+  roiChart.setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'}},
+    grid:{left:10, right:80, top:10, bottom:10, containLabel:true},
+    xAxis:{type:'value', name:'%'},
+    yAxis:{type:'category', data: d.roi_list.map(r=>r.station_name)},
+    series:[{type:'bar', data: d.roi_list.map(r=>({value:r.roi_5yr||0, itemStyle:{color: (r.roi_5yr||0)>=0?'#34a06f':'#e64545', borderRadius:[0,4,4,0]}})),
+      barMaxWidth:28, label:{show:true, position:'right', formatter:p=>(p.value>=0?'+':'')+p.value+'%'},
+      emphasis:{itemStyle:{shadowBlur:10, shadowColor:'rgba(0,0,0,.3)'}}}],
+  }, true);
+  roiChart.off('click');
+  roiChart.on('click', function(p){
+    window.open('/tracking?station='+encodeURIComponent(p.name), '_blank');
+  });
+
+  // 明细表
+  document.querySelector('#cost-tbl tbody').innerHTML = d.per_station.length ?
+    d.per_station.map(r=>`<tr>
+      <td><a href="/records?station=${encodeURIComponent(r.station_name)}" style="color:#1c4e8c">${r.station_name}</a>
+        <a href="/tracking?id=${r.tracking_id}" class="cross-link" style="margin-left:4px">跟踪</a></td>
+      <td>${r.scenario||'-'}</td><td>${r.measure_type}</td><td>${r.implement_date}</td>
+      <td>${r.annual_saving_kwh.toLocaleString()}</td>
+      <td style="color:#34a06f">¥ ${r.annual_revenue.toLocaleString()}</td>
+      <td>${r.carbon_saved.toLocaleString()}</td>
+      <td>¥ ${r.total_investment.toLocaleString()}</td>
+      <td style="color:#4da3ff">¥ ${r.annual_net_profit.toLocaleString()}</td>
+      <td style="color:${(r.payback_years||99)<3?'#34a06f':(r.payback_years?'#f0a03c':'#e64545')}">${r.payback_years?r.payback_years+' 年':'亏损'}</td>
+      <td style="color:${(r.roi_5yr||0)>=0?'#34a06f':'#e64545'}">${r.roi_5yr?(r.roi_5yr>=0?'+':'')+r.roi_5yr+'%':'—'}</td>
+      <td style="color:${r.npv>=0?'#34a06f':'#e64545'}">¥ ${r.npv.toLocaleString()}</td>
+      <td><span class="tag ${r.status==='已评估'?'green':'orange'}">${r.status||'—'}</span></td>
+    </tr>`).join('') :
+    '<tr><td colspan="13" style="text-align:center;color:#999;padding:30px">暂无改造跟踪记录，请先到 <a href="/tracking" style="color:#1c4e8c">成效跟踪</a> 登记改造后再来核算</td></tr>';
+}
+
+/* ==================== 运营成本分析 ==================== */
+let opCostChart, opGbChart;
+async function loadOperating(){
+  const days = document.getElementById('op-days').value;
+  const group = document.getElementById('op-group').value;
+  const d = await api(`/api/cost/operating?days=${days}&group=${group}`);
+  if(!d.ok){ return; }
+  const s = d.summary;
+  document.getElementById('op-kpi').innerHTML = `
+    ${okpi('覆盖基站', s.station_count+' 站')}
+    ${okpi('总用电量', s.total_kwh.toLocaleString()+' kWh')}
+    ${okpi('总运营成本', '¥ '+s.total_cost.toLocaleString(), '#e64545')}
+    ${okpi('电费', '¥ '+s.energy_cost.toLocaleString())}
+    ${okpi('需量+力调', '¥ '+(s.demand_cost+s.pf_cost).toLocaleString())}
+    ${okpi('运维+租费', '¥ '+(s.om_cost+s.rent_cost).toLocaleString())}
+    ${okpi('单GB成本', s.cost_per_gb!=null?('¥ '+s.cost_per_gb):'—', '#4da3ff')}
+    ${okpi('加权电价', '¥ '+s.blended_price+'/kWh')}
+    ${okpi('节电收益', '¥ '+s.saving_amount.toLocaleString(), '#34a06f')}
+    ${okpi('碳减排', s.carbon_saved.toLocaleString()+' kg', '#34a06f')}
+    ${okpi('影响用户', (s.affected_users||0).toLocaleString()+' 户', '#7c5cd6')}
+    ${okpi('社会成本', '¥ '+(s.social_cost||0).toLocaleString(), '#e07a9a', '占综合成本 '+(s.social_ratio||0)+'%')}
+    ${okpi('综合成本', '¥ '+(s.comprehensive_cost||0).toLocaleString(), '#c0392b', '企业+社会')}
+    ${okpi('综合单GB成本', s.comprehensive_cost_per_gb!=null?('¥ '+s.comprehensive_cost_per_gb):'—', '#c0392b')}`;
+
+  opCostChart = opCostChart || echarts.init(document.getElementById('chart-op-cost'));
+  opCostChart.setOption({
+    tooltip:{trigger:'item', formatter:'{b}<br/>¥ {c} 元（{d}%）'},
+    legend:{bottom:0, textStyle:{fontSize:11}},
+    series:[{
+      type:'pie', radius:['42%','68%'], center:['50%','44%'],
+      label:{formatter:'{b}\n{d}%', fontSize:11},
+      data:[
+        {name:'电费', value:s.energy_cost, itemStyle:{color:'#4da3ff'}},
+        {name:'需量电费', value:s.demand_cost, itemStyle:{color:'#f0a03c'}},
+        {name:'力调电费', value:Math.abs(s.pf_cost), itemStyle:{color:'#e07a9a'}},
+        {name:'运维人工', value:s.om_cost, itemStyle:{color:'#8f7af0'}},
+        {name:'场地租费', value:s.rent_cost, itemStyle:{color:'#34a06f'}},
+        {name:'社会成本', value:s.social_cost||0, itemStyle:{color:'#7c5cd6'}},
+      ]
+    }]
+  }, true);
+
+  opGbChart = opGbChart || echarts.init(document.getElementById('chart-op-gb'));
+  opGbChart.setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter:ps=>{
+      const g = d.groups[ps[0].dataIndex];
+      return `<b>${g.dim}</b><br/>单GB成本：¥ ${g.cost_per_gb!=null?g.cost_per_gb:'—'}<br/>
+        总成本：¥ ${g.total_cost.toLocaleString()}<br/>流量：${g.gb} GB<br/>基站：${g.stations} 站`;
+    }},
+    grid:{left:10, right:70, top:16, bottom:10, containLabel:true},
+    xAxis:{type:'value', name:'元/GB'},
+    yAxis:{type:'category', data:d.groups.map(g=>g.dim), axisLabel:{fontSize:11}},
+    series:[{
+      type:'bar', barMaxWidth:26,
+      data:d.groups.map(g=>({value:g.cost_per_gb||0,
+        itemStyle:{color:(g.cost_per_gb||0)<=3?'#34a06f':((g.cost_per_gb||0)<=6?'#f0a03c':'#e64545'),
+          borderRadius:[0,4,4,0]}})),
+      label:{show:true, position:'right', formatter:p=>'¥ '+p.value}
+    }]
+  }, true);
+
+  document.querySelector('#op-tbl tbody').innerHTML = d.top_cost.length ? d.top_cost.map(r=>`<tr>
+    <td><a href="/records?station=${encodeURIComponent(r.station_name)}" style="color:#1c4e8c">${r.station_name}</a></td>
+    <td>${r.station_type}</td><td>${r.scenario}</td><td>${r.district||'-'}</td>
+    <td>${r.kwh.toLocaleString()}</td>
+    <td>${r.energy_cost.toLocaleString()}</td>
+    <td>${r.demand_cost.toLocaleString()}</td>
+    <td style="color:${r.pf_cost>0?'#e64545':'#34a06f'}">${r.pf_cost.toLocaleString()}</td>
+    <td>${r.om_cost.toLocaleString()}</td>
+    <td>${r.rent_cost.toLocaleString()}</td>
+    <td style="color:#e64545;font-weight:bold">${r.total_cost.toLocaleString()}</td>
+    <td style="color:#7c5cd6">${(r.social_cost||0).toLocaleString()}</td>
+    <td style="color:#c0392b;font-weight:bold">${(r.comprehensive_cost||0).toLocaleString()}</td>
+    <td>${r.gb.toLocaleString()}</td>
+    <td style="color:#4da3ff;font-weight:bold">${r.cost_per_gb!=null?'¥ '+r.cost_per_gb:'—'}</td>
+    <td style="color:#c0392b">${r.comprehensive_cost_per_gb!=null?'¥ '+r.comprehensive_cost_per_gb:'—'}</td>
+    <td style="color:#34a06f">${r.saving_amount.toLocaleString()}</td>
+  </tr>`).join('') : '<tr><td colspan="17" style="text-align:center;color:#999;padding:26px">暂无运营数据</td></tr>';
+  loadSnapshots();
+}
+function okpi(lbl, val, color, sub){
+  return `<div class="kpi" style="flex:1;min-width:120px${color?';border-left:3px solid '+color:''}">
+    <div class="num" style="font-size:19px">${val}</div><div class="lbl">${lbl}</div>
+    ${sub?`<div style="font-size:10.5px;color:#aaa;margin-top:3px">${sub}</div>`:''}</div>`;
+}
+async function loadSnapshots(){
+  const d = await api('/api/cost/snapshots');
+  document.querySelector('#snap-tbl tbody').innerHTML = (d.data||[]).length ? d.data.map(r=>`<tr>
+    <td>${r.snapshot_date}</td><td>${r.station_count}</td>
+    <td>${(r.total_kwh||0).toLocaleString()}</td>
+    <td style="color:#e64545">${(r.total_cost||0).toLocaleString()}</td>
+    <td>${r.cost_per_gb!=null?'¥ '+r.cost_per_gb:'—'}</td>
+    <td style="color:#7c5cd6">${(r.social_cost||0).toLocaleString()}</td>
+    <td style="color:#c0392b">${(r.comprehensive_cost||0).toLocaleString()}</td>
+    <td style="color:#34a06f">${(r.saving_kwh||0).toLocaleString()}</td>
+    <td style="color:#34a06f">${(r.saving_amount||0).toLocaleString()}</td>
+    <td>${(r.carbon_saved||0).toLocaleString()}</td>
+  </tr>`).join('') : '<tr><td colspan="10" style="text-align:center;color:#999;padding:20px">暂无快照，点击「生成成本快照」</td></tr>';
+}
+async function snapshot(){
+  const d = await api('/api/cost/snapshot','POST',{});
+  showMsg(document.getElementById('op-msg'), d.ok, d.msg);
+  if(d.ok){ loadOperating(); loadSnapshots(); }
+}
+
+window.addEventListener('resize', ()=>{ cfChart&&cfChart.resize(); roiChart&&roiChart.resize();
+  opCostChart&&opCostChart.resize(); opGbChart&&opGbChart.resize(); });
+load();
+loadOperating();
+</script>
+{% endblock %}

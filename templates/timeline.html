@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% set active = 'timeline' %}
+{% block page_title %}节能运维时间线 — 全流程可视化{% endblock %}
+{% block breadcrumb %}<span> / 系统管理 / 运维时间线</span>{% endblock %}
+{% block quickbar %}
+<a href="/alerts">🔔 告警中心</a>
+<a href="/anomaly">⚠️ 异常识别</a>
+<a href="/strategy">💡 节能策略</a>
+<a href="/tracking">📈 改造跟踪</a>
+<a href="/cost">💼 成本收益</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>民生保障视角
+    <span style="font-size:12px;color:#888;font-weight:normal">（重大活动保障 · 计划停电影响 · 居民投诉响应 · 未来任务）</span></h3>
+  <div id="social-kpi" style="display:flex;gap:12px;flex-wrap:wrap"></div>
+  <div id="social-upcoming" style="margin-top:10px;font-size:12.5px"></div>
+</div>
+
+<div class="card">
+  <h3>节能流程漏斗 <span style="font-size:12px;color:#888;font-weight:normal">从异常产生到告警关闭的完整转化</span>
+    <a href="/alerts" class="cross-link" style="margin-left:8px">告警中心详情</a></h3>
+  <div id="chart-funnel" class="chart" style="height:280px"></div>
+</div>
+
+<div class="card">
+  <h3>📅 时间线视图</h3>
+  <div class="form-row" style="flex-wrap:wrap">
+    <label>开始日期 <input type="date" class="ipt" id="tl-start"></label>
+    <label>结束日期 <input type="date" class="ipt" id="tl-end"></label>
+    <label><input type="checkbox" id="tl-alert" checked> 🔔 告警</label>
+    <label><input type="checkbox" id="tl-strategy" checked> 💡 策略推荐</label>
+    <label><input type="checkbox" id="tl-tracking" checked> 📈 改造跟踪</label>
+    <label><input type="checkbox" id="tl-review" checked> ✅ 数据复核</label>
+    <label><input type="checkbox" id="tl-ops" checked> 🧭 民生保障/运维</label>
+    <button class="btn" onclick="loadTimeline()">刷新</button>
+    <button class="btn gray" onclick="quickRange(30)">近30天</button>
+    <button class="btn gray" onclick="quickRange(90)">近90天</button>
+    <button class="btn gray" onclick="quickRange(365)">近一年</button>
+  </div>
+  <div id="tl-summary" style="margin-bottom:10px;font-size:12px;color:#666"></div>
+  <div id="chart-tl" class="chart" style="height:420px"></div>
+</div>
+
+<div class="card">
+  <h3>事件明细表格</h3>
+  <div class="tbl-wrap">
+  <table class="tbl" id="tl-tbl">
+    <thead><tr>
+      <th>时间</th><th>类型</th><th>标题</th><th>基站</th>
+      <th>社会影响</th><th>状态</th><th>详情</th><th>操作</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let tlChart, funnelChart;
+const today = new Date();
+const ago30 = new Date(Date.now()-30*86400000);
+function dstr(d){ return d.toISOString().slice(0,10); }
+document.getElementById('tl-start').value = dstr(ago30);
+document.getElementById('tl-end').value = dstr(today);
+function quickRange(days){
+  document.getElementById('tl-start').value = dstr(new Date(Date.now()-days*86400000));
+  document.getElementById('tl-end').value = dstr(today);
+  loadTimeline();
+}
+
+async function loadFunnel(){
+  const d = await api('/api/timeline/flow');
+  funnelChart = funnelChart || echarts.init(document.getElementById('chart-funnel'));
+  funnelChart.setOption({
+    tooltip:{trigger:'item', formatter:'{b}: {c} ({d}%)'},
+    series:[{
+      type:'funnel', left:'10%', width:'80%', top:10, bottom:10, gap:2,
+      label:{show:true, position:'inside', formatter:'{b}\n{c}', fontSize:12},
+      labelLine:{length:10, length2:14, smooth:true},
+      itemStyle:{borderColor:'#fff', borderWidth:1},
+      data: d.steps.map(s=>({name:s.name, value:s.count, desc:s.desc})),
+      color:['#e64545','#f0a03c','#f0a03c','#7c5cd6','#34a06f','#34a06f','#4da3ff']
+    }]
+  });
+  funnelChart.on('click', function(p){
+    const maps = {'异常产生':'/records?abnormal=1','告警生成':'/alerts','告警指派':'/alerts?status=processing',
+                  '策略匹配':'/strategy','改造实施':'/tracking','成效评估':'/tracking',
+                  '告警关闭':'/alerts?status=resolved'};
+    if(maps[p.name]) window.open(maps[p.name], '_blank');
+  });
+}
+
+async function loadTimeline(){
+  const types = ['alert','strategy','tracking','review','ops'].filter(t=>document.getElementById('tl-'+t).checked);
+  if(!types.length){ showMsg(document.getElementById('msg'),false,'请至少选一种事件类型'); return; }
+  const p = new URLSearchParams();
+  p.set('start', document.getElementById('tl-start').value);
+  p.set('end', document.getElementById('tl-end').value);
+  p.set('types', types.join(','));
+  const d = await api('/api/timeline/events?'+p.toString());
+  const evts = d.events || [];
+  // 汇总提示
+  const counts = {};
+  evts.forEach(e=>counts[e.type]=(counts[e.type]||0)+1);
+  document.getElementById('tl-summary').innerHTML =
+    `共 <b>${evts.length}</b> 条事件：` +
+    Object.entries(counts).map(([k,v])=>{
+      const label = {alert:'🔔告警',strategy:'💡策略',tracking:'📈改造',review:'✅复核',ops:'🧭保障'}[k]||k;
+      return `${label} <b>${v}</b>`;
+    }).join('　') +
+    `　范围 ${d.range.start} → ${d.range.end}`;
+
+  // 甘特图：按基站分轨道
+  const stations = [...new Set(evts.map(e=>e.station).filter(Boolean))].slice(0,20);
+  const categories = stations.map(s=>({name:s, type:'value'}));
+  // 无基站事件单独一条
+  const noStationEvts = evts.filter(e=>!e.station);
+  categories.unshift({name:'— 系统事件 —', type:'value'});
+
+  // 生成甘特系列数据：每条事件 → [start_ts, end_ts, station_idx, title/level]
+  function toDateTs(s){ return s ? +new Date(s+'T00:00:00') : 0; }
+  const rangeStart = toDateTs(d.range.start);
+  const rangeEnd = toDateTs(d.range.end);
+  function toPct(ts){ return Math.round((ts - rangeStart) / (rangeEnd - rangeStart) * 10000) / 100; }
+
+  // 用 scatter 做时间轴 + 表格形式
+  tlChart = tlChart || echarts.init(document.getElementById('chart-tl'));
+  const scatterData = evts.map(e=>{
+    const stationIdx = e.station ? stations.indexOf(e.station) : -1;
+    const yIdx = stationIdx >= 0 ? stationIdx + 1 : 0;
+    const daySpan = Math.max(1, Math.floor((toDateTs(e.end) - toDateTs(e.start)) / 86400000) + 1);
+    return {
+      value: [toPct(toDateTs(e.start)), yIdx, daySpan, e],
+      name: e.title, itemStyle:{color: e.color}
+    };
+  });
+  tlChart.setOption({
+    tooltip:{
+      formatter: function(p){
+        const e = p.data.value[3];
+        return `<b>${e.type_label}</b><br/>${e.title}<br/>
+                基站: ${e.station||'—'}<br/>
+                日期: ${e.start} ~ ${e.end}<br/>
+                状态: ${e.status_cn}<br/>
+                ${e.detail?('详情: '+e.detail+'<br/>'):''}
+                <a href="${e.link}" style="color:#1c4e8c">点击跳转 →</a>`;
+      }
+    },
+    grid:{left:140, right:30, top:10, bottom:10},
+    xAxis:{type:'value', min:0, max:100, show:false, splitLine:{show:false}},
+    yAxis:{type:'category', data:categories.map(c=>c.name), inverse:true, axisLabel:{fontSize:11}},
+    series:[{
+      type:'custom', renderItem:function(params, api){
+        const yVal = api.value(1);
+        const xStart = api.value(0);
+        const xSpan = api.value(2) / (d.range.end !== d.range.start ?
+          Math.max(1, Math.floor((+new Date(d.range.end+'T00:00:00') - +new Date(d.range.start+'T00:00:00')) / 86400000) + 1) : 1);
+        const xEnd = Math.min(100, xStart + api.value(2) * 1);
+        const height = api.size([1,1])[1] * 0.6;
+        const rectShape = echarts.graphic.clipRectByRect(
+          {x: api.coord([xStart, yVal])[0], y: api.coord([0, yVal])[1] - height/2,
+           width: Math.max(6, api.coord([xEnd, yVal])[0] - api.coord([xStart, yVal])[0]), height: height},
+          {x: params.coordSys.x, y: params.coordSys.y, width: params.coordSys.width, height: params.coordSys.height});
+        return rectShape && {type:'rect', shape:rectShape,
+          style:{fill: params.data.itemStyle.color, stroke:'#fff', lineWidth:2},
+          textContent:{text:'', style:{fill:'#fff', fontSize:10}},
+          textConfig:{position:'inside'}};
+      },
+      encode:{x:[0,2], y:1}, data: scatterData,
+    },{
+      type:'scatter', symbol:'circle', symbolSize:14,
+      itemStyle:{borderColor:'#fff', borderWidth:2},
+      data: scatterData,
+      emphasis:{itemStyle:{shadowBlur:10, shadowColor:'rgba(0,0,0,.5)'}}
+    }]
+  }, true);
+  tlChart.off('click');
+  tlChart.on('click', function(p){
+    const e = p.data.value[3];
+    window.open(e.link, '_blank');
+  });
+
+  // 事件表格
+  document.querySelector('#tl-tbl tbody').innerHTML = evts.map(e=>`
+    <tr>
+      <td style="font-size:12px;color:#666">${e.start_time}</td>
+      <td><span class="tag" style="background:${e.color};color:#fff">${e.type_label}</span></td>
+      <td><b>${e.title}</b></td>
+      <td><a href="/records?station=${encodeURIComponent(e.station)}" style="color:#1c4e8c">${e.station||'—'}</a></td>
+      <td style="font-size:11.5px">${e.social_tag?`<span class="tag orange">${e.social_tag}</span>`:'—'}
+        ${e.impact_users?`<br><span style="color:#888">影响约 ${e.impact_users.toLocaleString()} 户</span>`:''}</td>
+      <td><span class="tag blue">${e.status_cn}</span></td>
+      <td style="color:#666;font-size:12px">${e.detail||'—'}</td>
+      <td><a href="${e.link}" class="cross-link">查看详情</a></td>
+    </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:#999;padding:30px">所选时间段内暂无事件</td></tr>';
+}
+
+async function loadSocial(){
+  const d = await api('/api/timeline/social');
+  const s = d.data;
+  const kpi = (lbl, val, color, sub) => `<div class="kpi" style="flex:1;min-width:150px;${color?'border-left:3px solid '+color:''}">
+    <div class="num" style="font-size:20px">${val}</div><div class="lbl">${lbl}</div>
+    ${sub?`<div style="font-size:10.5px;color:#aaa;margin-top:3px">${sub}</div>`:''}</div>`;
+  document.getElementById('social-kpi').innerHTML =
+    kpi('重大活动/应急保障', s.protect_cnt+' 次', '#7c5cd6', '近90天，覆盖约 '+s.protect_users.toLocaleString()+' 户') +
+    kpi('计划停电检修', s.outage_cnt+' 次', '#e08a1e', '影响约 '+s.outage_users.toLocaleString()+' 户（已提前公告）') +
+    kpi('居民投诉工单', s.complaints+' 件', '#e07a9a', '响应及时率 '+s.complaint_rate+'%') +
+    kpi('运维社会事件总数', s.total_ops+' 条', '#4da3ff', '含抄表结算/巡检/保障');
+  const up = s.upcoming || [];
+  document.getElementById('social-upcoming').innerHTML = up.length
+    ? '<b style="color:#1c4e8c">未来 30 天保障任务：</b>' + up.map(u=>
+        `<span style="display:inline-block;margin:4px 10px 0 0;padding:3px 9px;background:#f5f9ff;border:1px solid #dbe6f5;border-radius:12px">
+          ${u.event_date} <b>${u.title}</b>
+          <span class="tag ${u.status==='进行中'?'orange':'gray'}" style="font-size:10px">${u.status}</span></span>`).join('')
+    : '<span style="color:#999">未来 30 天暂无计划任务</span>';
+}
+
+window.addEventListener('resize', ()=>{ tlChart&&tlChart.resize(); funnelChart&&funnelChart.resize(); });
+loadFunnel(); loadSocial(); loadTimeline();
+</script>
+{% endblock %}

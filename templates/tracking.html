@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% set active = 'tracking' %}
+{% block page_title %}节能成效跟踪与碳核算{% endblock %}
+{% block breadcrumb %}<span> / 分析与决策 / 成效跟踪</span>{% endblock %}
+{% block quickbar %}
+<a href="/strategy">💡 节能策略推荐</a>
+<a href="/dashboard">📊 看板节能对比</a>
+<a href="/records">📋 能耗数据</a>
+<a href="/reports">📑 导出碳减排报表</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>新增节能改造跟踪</h3>
+  <div class="form-row">
+    <label>基站 <input class="ipt" id="t-station" list="station-list"></label>
+    <datalist id="station-list"></datalist>
+    <label>措施类型 <select class="ipt" id="t-measure"></select></label>
+    <label>实施日期 <input type="date" class="ipt" id="t-date"></label>
+    <button class="btn" onclick="add()">添加跟踪</button>
+    <button class="btn green" onclick="refreshAll()">重算全部</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div style="color:#888">对比口径：实施前/后各 <b id="days-lbl">30</b> 天的平均日能耗；碳减排=实际节电量×碳排放因子（系统配置）</div>
+</div>
+
+<div class="card">
+  <h3>成效跟踪列表</h3>
+  <div class="tbl-wrap">
+  <table class="tbl" id="tbl">
+    <thead><tr><th>基站</th><th>措施</th><th>实施日期</th><th>预估节电率</th>
+      <th>实施前日均(kWh)</th><th>实施后日均(kWh)</th><th>实际节电率</th>
+      <th>实际节电量(kWh)</th><th>碳减排(kg CO₂)</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+const msg = document.getElementById('msg');
+async function load(){
+  const d = await api('/api/tracking');
+  document.getElementById('days-lbl').textContent = d.track_days;
+  document.querySelector('#tbl tbody').innerHTML = d.data.map(t=>`<tr>
+    <td><a href="/records?station=${encodeURIComponent(t.station_name)}" style="color:#1c4e8c">${t.station_name}</a></td>
+    <td>${t.measure_type}</td><td>${t.implement_date}</td>
+    <td>${pct(t.est_rate)}</td><td>${fmt(t.before_energy)}</td><td>${fmt(t.after_energy)}</td>
+    <td>${t.actual_rate===null?'-':(t.actual_rate*100).toFixed(1)+'%'}</td>
+    <td>${fmt(t.actual_saving,1)}</td><td>${fmt(t.carbon,1)}</td>
+    <td><span class="tag ${t.status==='已评估'?'green':'orange'}">${t.status}</span></td>
+    <td><button class="btn sm red" onclick="del(${t.id})">删除</button>
+        <a href="/strategy" class="cross-link" style="margin-left:4px">换策略</a></td></tr>`).join('')
+    || '<tr><td colspan="11" style="text-align:center;color:#999">暂无跟踪记录，<a href="/strategy" style="color:#1c4e8c">去策略推荐</a>获取节能方案后可在此跟踪</td></tr>';
+}
+async function add(){
+  const body = {station_name: gv('t-station'), measure_type: gv('t-measure'), implement_date: gv('t-date')};
+  const d = await api('/api/tracking/add','POST',body);
+  showMsg(msg, d.ok, d.msg); if(d.ok) load();
+}
+async function refreshAll(){
+  const d = await api('/api/tracking/refresh','POST');
+  showMsg(msg, d.ok, d.msg); load();
+}
+async function del(id){
+  if(!confirm('确定删除该跟踪记录吗？')) return;
+  const d = await api('/api/tracking/delete','POST',{id});
+  showMsg(msg, d.ok, d.msg); load();
+}
+function gv(id){ return document.getElementById(id).value.trim(); }
+(async ()=>{
+  const s = await api('/api/stations/list');
+  document.getElementById('station-list').innerHTML = s.data.map(x=>`<option value="${x}">`).join('');
+  const lib = await api('/api/strategies');
+  document.getElementById('t-measure').innerHTML = lib.data.map(x=>`<option>${x.name}</option>`).join('');
+})();
+load();
+</script>
+{% endblock %}

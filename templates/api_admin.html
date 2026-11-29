@@ -1,0 +1,241 @@
+{% extends 'base.html' %}
+{% block title %}API 接口管理{% endblock %}
+{% block page_title %}🛠️ API 接口管理{% endblock %}
+{% block breadcrumb %} / 系统管理 / API 接口管理{% endblock %}
+{% block quickbar %}
+<a href="/assistant">🧑‍💻 API 小助手</a>
+<a href="/api/docs" target="_blank">📘 接口文档</a>
+<a href="/api/v1/openapi.json" target="_blank">📄 OpenAPI 规范</a>
+<a href="/users">👥 账号管理</a>
+{% endblock %}
+{% block content %}
+<style>
+.agrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.agrid div{background:#f7f9fc;border-radius:6px;padding:10px 12px}
+.agrid span{font-size:12px;color:#888}
+.agrid b{display:block;font-size:18px;color:#1c4e8c;margin-top:3px}
+.method{display:inline-block;min-width:52px;text-align:center;padding:2px 6px;border-radius:4px;
+  font-size:11px;font-weight:bold;color:#fff}
+.m-get{background:#2e9e5b}.m-post{background:#2b6cb0}.m-put{background:#c07b18}
+.m-patch{background:#7a4fbf}.m-delete{background:#c0392b}
+.pill{padding:1px 8px;border-radius:10px;font-size:11px}
+.pill.on{background:#e6f6ec;color:#2e9e5b}.pill.off{background:#fdeaea;color:#c0392b}
+.ep-path{font-family:Consolas,Monaco,monospace;font-size:12px}
+tr.disabled{background:#fafafa;color:#999}
+.tag-adm{background:#fff4e5;color:#b26a00;padding:1px 6px;border-radius:8px;font-size:11px}
+.tag-usr{background:#eef5ff;color:#1c4e8c;padding:1px 6px;border-radius:8px;font-size:11px}
+</style>
+
+<div class="card">
+  <div class="card-title">运行概览</div>
+  <div class="agrid">
+    <div><span>接口总数</span><b>{{ endpoint_count }}</b></div>
+    <div><span>已启用</span><b id="s-on">–</b></div>
+    <div><span>已停用</span><b id="s-off">–</b></div>
+    <div><span>累计调用</span><b id="s-total">–</b></div>
+    <div><span>今日调用</span><b id="s-today">–</b></div>
+    <div><span>错误率</span><b id="s-err">–</b></div>
+    <div><span>平均耗时</span><b id="s-ms">–</b></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">接口注册表
+    <span style="font-weight:normal;font-size:12px;color:#888;margin-left:8px">
+      停用后该接口对所有人返回 403，代码无需改动；/health 与 /openapi.json 为豁免接口
+    </span>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+    <div class="form-line" style="margin:0"><label>分组</label>
+      <select id="f-module" onchange="renderEndpoints()"><option value="">全部</option></select></div>
+    <div class="form-line" style="margin:0"><label>状态</label>
+      <select id="f-state" onchange="renderEndpoints()">
+        <option value="">全部</option><option value="1">启用</option><option value="0">停用</option></select></div>
+    <div class="form-line" style="margin:0;flex:1;min-width:200px"><label>搜索路径/说明</label>
+      <input id="f-kw" oninput="renderEndpoints()" placeholder="如 records / 异常"></div>
+    <button class="btn gray" onclick="resetAll()">恢复全部启用</button>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th style="width:70px">方法</th><th>路径</th><th style="width:110px">分组</th>
+        <th>说明</th><th style="width:80px">最低角色</th><th style="width:70px">状态</th>
+        <th style="width:140px">操作</th></tr></thead>
+      <tbody id="ep-body"><tr><td colspan="7" style="text-align:center;color:#aaa">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">限流与安全策略</div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+    <div class="form-line" style="margin:0"><label>单密钥每分钟上限（0=不限）</label>
+      <input id="rl" type="number" min="0" max="10000" value="{{ rate_limit }}" style="width:140px"></div>
+    <button class="btn" onclick="saveRateLimit()">保存</button>
+    <span id="rl-msg" style="font-size:12px;color:#2e9e5b"></span>
+  </div>
+  <div style="font-size:12px;color:#888;margin-top:8px;line-height:1.8">
+    说明：普通用户自助创建的密钥固定为 user 权限、有效期不超过 90 天、每人最多 2 个；
+    管理员可在此吊销任意密钥，或在「接口文档」页创建 admin 权限密钥。
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">密钥全局管理</div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>名称</th><th>前缀</th><th>归属</th><th>权限</th><th>来源</th>
+        <th>状态</th><th>创建时间</th><th>最近使用</th><th>到期</th><th>操作</th></tr></thead>
+      <tbody id="key-body"><tr><td colspan="10" style="text-align:center;color:#aaa">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">调用审计</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+    <div>
+      <div style="font-size:12px;font-weight:bold;color:#1c4e8c;margin-bottom:6px">高频接口 TOP8</div>
+      <table class="tbl"><thead><tr><th>方法</th><th>路径</th><th>次数</th><th>均耗时</th></tr></thead>
+        <tbody id="top-body"></tbody></table>
+    </div>
+    <div>
+      <div style="font-size:12px;font-weight:bold;color:#1c4e8c;margin-bottom:6px">调用账号分布</div>
+      <table class="tbl"><thead><tr><th>账号</th><th>调用次数</th></tr></thead>
+        <tbody id="own-body"></tbody></table>
+    </div>
+  </div>
+  <div style="font-size:12px;font-weight:bold;color:#1c4e8c;margin:14px 0 6px">最近调用</div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>时间</th><th>密钥</th><th>账号</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr></thead>
+      <tbody id="rec-body"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+let ALL = [];
+
+async function loadEndpoints(){
+  const r = await fetch('/admin/api/endpoints', {credentials:'same-origin'});
+  const d = await r.json();
+  if(!d.ok){ document.getElementById('ep-body').innerHTML =
+    `<tr><td colspan="7" style="text-align:center;color:#c0392b">${d.msg || '加载失败'}</td></tr>`; return; }
+  ALL = d.items;
+  const sel = document.getElementById('f-module');
+  sel.innerHTML = '<option value="">全部</option>' + d.modules.map(m => `<option>${m}</option>`).join('');
+  renderEndpoints();
+  document.getElementById('s-on').textContent = ALL.filter(e => e.enabled).length;
+  document.getElementById('s-off').textContent = ALL.filter(e => !e.enabled).length;
+}
+
+function renderEndpoints(){
+  const m = document.getElementById('f-module').value;
+  const st = document.getElementById('f-state').value;
+  const kw = document.getElementById('f-kw').value.trim().toLowerCase();
+  const rows = ALL.filter(e =>
+    (!m || e.module === m) &&
+    (st === '' || String(e.enabled) === st) &&
+    (!kw || e.path.toLowerCase().includes(kw) || (e.summary||'').toLowerCase().includes(kw)));
+  const body = document.getElementById('ep-body');
+  if(!rows.length){ body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#aaa">无匹配接口</td></tr>'; return; }
+  body.innerHTML = rows.map(e => `<tr class="${e.enabled?'':'disabled'}">
+    <td><span class="method m-${e.method.toLowerCase()}">${e.method}</span></td>
+    <td class="ep-path">/api/v1${e.path}</td>
+    <td>${e.module}</td>
+    <td style="font-size:12px">${e.summary||''}</td>
+    <td>${e.min_role==='admin'?'<span class="tag-adm">管理员</span>':'<span class="tag-usr">普通用户</span>'}</td>
+    <td><span class="pill ${e.enabled?'on':'off'}">${e.enabled?'启用':'停用'}</span></td>
+    <td>
+      <button class="btn sm ${e.enabled?'red':'green'}" onclick="toggleEp(${e.id})">${e.enabled?'停用':'启用'}</button>
+      <button class="btn sm gray" onclick="editEp(${e.id})">编辑</button>
+    </td></tr>`).join('');
+}
+
+async function toggleEp(id){
+  const r = await fetch(`/admin/api/endpoints/${id}/toggle`, {method:'POST', credentials:'same-origin'});
+  const d = await r.json();
+  if(!d.ok){ alert(d.msg); return; }
+  await loadEndpoints();
+}
+
+async function editEp(id){
+  const e = ALL.find(x => x.id === id);
+  if(!e) return;
+  const module = prompt('业务分组：', e.module);
+  if(module === null) return;
+  const summary = prompt('接口说明：', e.summary || '');
+  if(summary === null) return;
+  const role = prompt('最低角色（user / admin）：', e.min_role);
+  if(role === null) return;
+  const r = await fetch(`/admin/api/endpoints/${id}`, {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({module, summary, min_role: role})});
+  const d = await r.json();
+  if(!d.ok){ alert(d.msg); return; }
+  await loadEndpoints();
+}
+
+async function resetAll(){
+  if(!confirm('将把所有接口恢复为启用状态并重置说明，确定？')) return;
+  const r = await fetch('/admin/api/endpoints/reset', {method:'POST', credentials:'same-origin'});
+  const d = await r.json();
+  alert(d.msg || d.message || '已恢复');
+  await loadEndpoints();
+}
+
+async function saveRateLimit(){
+  const limit = Number(document.getElementById('rl').value);
+  const r = await fetch('/admin/api/rate-limit', {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify({limit})});
+  const d = await r.json();
+  const msg = document.getElementById('rl-msg');
+  msg.style.color = d.ok ? '#2e9e5b' : '#c0392b';
+  msg.textContent = d.ok ? '已保存，立即生效' : d.msg;
+}
+
+async function loadSummary(){
+  const r = await fetch('/admin/api/summary', {credentials:'same-origin'});
+  const d = await r.json();
+  if(!d.ok) return;
+  document.getElementById('s-total').textContent = d.stats.total;
+  document.getElementById('s-today').textContent = d.stats.today;
+  document.getElementById('s-err').textContent = d.stats.error_rate + '%';
+  document.getElementById('s-ms').textContent = d.stats.avg_ms + ' ms';
+  document.getElementById('top-body').innerHTML = d.top.length ? d.top.map(t =>
+    `<tr><td><span class="method m-${t.method.toLowerCase()}">${t.method}</span></td>
+     <td class="ep-path" style="font-size:11px">${t.path}</td><td>${t.cnt}</td><td>${t.avg_ms} ms</td></tr>`).join('')
+    : '<tr><td colspan="4" style="text-align:center;color:#aaa">暂无</td></tr>';
+  document.getElementById('own-body').innerHTML = d.by_owner.length ? d.by_owner.map(o =>
+    `<tr><td>${o.owner||'—'}</td><td>${o.cnt}</td></tr>`).join('')
+    : '<tr><td colspan="2" style="text-align:center;color:#aaa">暂无</td></tr>';
+  document.getElementById('rec-body').innerHTML = d.recent.length ? d.recent.map(x =>
+    `<tr><td>${x.created_at||''}</td><td>${x.token_name||'—'}</td><td>${x.owner||'—'}</td>
+     <td><span class="method m-${x.method.toLowerCase()}">${x.method}</span></td>
+     <td class="ep-path" style="font-size:11px">${x.path}</td>
+     <td style="color:${x.status_code>=400?'#c0392b':'#2e9e5b'}">${x.status_code}</td>
+     <td>${x.cost_ms} ms</td></tr>`).join('')
+    : '<tr><td colspan="7" style="text-align:center;color:#aaa">暂无调用</td></tr>';
+  document.getElementById('key-body').innerHTML = d.keys.length ? d.keys.map(t => `<tr>
+    <td>${t.name}</td><td style="font-family:Consolas,monospace">${t.prefix}…</td>
+    <td>${t.owner}</td><td>${t.role==='admin'?'管理员':'普通'}</td>
+    <td>${t.source==='self'?'<span class="tag-usr">用户自助</span>':'<span class="tag-adm">管理员分配</span>'}</td>
+    <td style="color:${t.status==='active'?'#2e9e5b':'#c0392b'}">${t.status==='active'?'启用':'已吊销'}</td>
+    <td>${t.created_at||''}</td><td>${t.last_used||'—'}</td><td>${t.expires_at||'长期'}</td>
+    <td>${t.status==='active'?`<button class="btn sm red" onclick="revokeKey(${t.id})">吊销</button>`:'—'}</td>
+  </tr>`).join('') : '<tr><td colspan="10" style="text-align:center;color:#aaa">暂无密钥</td></tr>';
+}
+
+async function revokeKey(id){
+  if(!confirm('吊销后该密钥立即失效，确定？')) return;
+  const r = await fetch('/admin/api/keys/' + id, {method:'DELETE', credentials:'same-origin'});
+  const d = await r.json();
+  if(!d.ok) alert(d.msg);
+  loadSummary();
+}
+
+loadEndpoints(); loadSummary();
+</script>
+{% endblock %}

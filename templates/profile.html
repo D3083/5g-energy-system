@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% set active = 'profile' %}
+{% block page_title %}能耗特征画像{% endblock %}
+{% block breadcrumb %}<span> / 分析与决策 / 特征画像</span>{% endblock %}
+{% block quickbar %}
+<a href="/anomaly">⚠️ 异常识别</a>
+<a href="/records">📋 查看原始数据</a>
+<a href="/dashboard">📊 看板</a>
+<a href="/statistics">📉 对标分析</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>基线画像管理 <a href="/anomaly" class="cross-link" style="margin-left:6px">用这些基线运行异常识别</a></h3>
+  <div class="form-row">
+    <button class="btn" id="btn-rebuild" onclick="rebuild()">重建基线画像</button>
+    <span style="color:#888">按 站型×设备类型×场景 聚合历史数据，生成平均/中位/P75日能耗基线，并重标异常</span>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="tbl-wrap">
+  <table class="tbl" id="base-tbl">
+    <thead><tr><th>站型</th><th>设备类型</th><th>场景</th><th>平均日能耗(kWh)</th>
+      <th>中位日能耗</th><th>P75日能耗</th><th>平均能效比</th><th>样本数</th><th>更新时间</th><th>联动操作</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>特征分析（高峰/低谷日占比 与 月度能耗曲线）
+    <a href="/records" class="cross-link" style="margin-left:6px">查看该组原始数据</a></h3>
+  <div class="form-row"><label>选择画像组 <select class="ipt" id="feat-sel" onchange="drawFeat()"></select></label>
+    <span id="feat-links" style="margin-left:12px"></span>
+  </div>
+  <div style="display:flex;gap:18px;flex-wrap:wrap">
+    <div style="flex:1;min-width:320px">
+      <div style="color:#666;margin-bottom:6px">高峰日（前25%天数）与低谷日能耗占比</div>
+      <div id="chart-ratio" class="chart" style="height:280px"></div>
+    </div>
+    <div style="flex:2;min-width:420px">
+      <div style="color:#666;margin-bottom:6px">月度能耗曲线</div>
+      <div id="chart-month" class="chart" style="height:280px"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let features = [], ratioChart, monthChart;
+const msg = document.getElementById('msg');
+async function rebuild(){
+  document.getElementById('btn-rebuild').disabled = true;
+  const d = await api('/api/profile/rebuild','POST');
+  document.getElementById('btn-rebuild').disabled = false;
+  showMsg(msg, d.ok, d.msg); load();
+}
+async function load(){
+  const d = await api('/api/profile');
+  document.querySelector('#base-tbl tbody').innerHTML = d.baselines.map(b=>{
+    const rHref = '/records?station_type=' + encodeURIComponent(b.station_type) + '&scenario=' + encodeURIComponent(b.scenario);
+    const aHref = '/anomaly';
+    const sHref = '/strategy';
+    return `<tr>
+      <td><a href="${rHref}" style="color:#1c4e8c">${b.station_type}</a></td>
+      <td>${b.device_type}</td>
+      <td><a href="${rHref}" style="color:#1c4e8c">${b.scenario}</a></td>
+      <td>${fmt(b.avg_daily)}</td><td>${fmt(b.median_daily)}</td><td>${fmt(b.p75_daily)}</td>
+      <td>${fmt(b.avg_efficiency,4)}</td><td>${b.sample_count}</td><td>${b.updated_at||'-'}</td>
+      <td style="white-space:nowrap">
+        <a href="${rHref}" class="cross-link">数据</a>
+        <a href="${aHref}" class="cross-link">异常</a>
+        <a href="${sHref}" class="cross-link">策略</a>
+      </td></tr>`;
+  }).join('');
+  features = d.features;
+  document.getElementById('feat-sel').innerHTML = features.map((f,i)=>
+    `<option value="${i}">${f.station_type} / ${f.device_type} / ${f.scenario}</option>`).join('');
+  if(features.length) drawFeat();
+}
+function drawFeat(){
+  const i = +document.getElementById('feat-sel').value;
+  const f = features[i]; if(!f) return;
+  // 联动超链接：针对当前画像组
+  const rHref = '/records?station_type=' + encodeURIComponent(f.station_type) + '&scenario=' + encodeURIComponent(f.scenario) + '&device_type=' + encodeURIComponent(f.device_type);
+  document.getElementById('feat-links').innerHTML =
+    `<a href="${rHref}" class="cross-link">📋 该组原始数据</a>
+     <a href="/anomaly" class="cross-link">⚠️ 用此基线识别异常</a>
+     <a href="/dashboard" class="cross-link">📊 看板查看同场景能耗</a>`;
+
+  ratioChart = ratioChart || echarts.init(document.getElementById('chart-ratio'));
+  ratioChart.setOption({
+    tooltip:{trigger:'item', formatter:'{b}: {c}%'},
+    series:[{type:'pie', radius:['40%','70%'],
+      data:[{name:'高峰日能耗占比', value:f.high_ratio, itemStyle:{color:'#e64545'}},
+            {name:'低谷日能耗占比', value:f.low_ratio, itemStyle:{color:'#34a06f'}},
+            {name:'其余天数', value:Math.max(0,(100-f.high_ratio-f.low_ratio).toFixed(1)), itemStyle:{color:'#c9d4e0'}}],
+      label:{formatter:'{b}\n{c}%'}}]
+  });
+  monthChart = monthChart || echarts.init(document.getElementById('chart-month'));
+  monthChart.setOption({
+    tooltip:{trigger:'axis'}, grid:{left:60,right:20,bottom:30},
+    xAxis:{type:'category', data:f.months},
+    yAxis:{type:'value', name:'kWh'},
+    series:[{type:'line', data:f.month_values, smooth:true, areaStyle:{opacity:.15},
+             lineStyle:{color:'#4da3ff'}, itemStyle:{color:'#4da3ff'}}]
+  });
+}
+window.addEventListener('resize', ()=>{ ratioChart&&ratioChart.resize(); monthChart&&monthChart.resize(); });
+load();
+</script>
+{% endblock %}

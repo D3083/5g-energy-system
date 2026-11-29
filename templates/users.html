@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% set active = 'users' %}
+{% block page_title %}用户权限管理 — 账号管理{% endblock %}
+{% block content %}
+
+<!-- 顶部统计 -->
+<div class="card" style="padding:14px 20px;margin-bottom:14px">
+  <div id="user-stats" style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"></div>
+</div>
+
+<div class="card">
+  <h3 style="margin-bottom:10px">账号列表</h3>
+  <div class="form-row" style="flex-wrap:wrap">
+    <input class="ipt" id="s-kw" placeholder="🔍 搜索用户名" style="width:180px">
+    <select class="ipt" id="s-identity" style="width:130px">
+      <option value="">全部身份</option>
+      <option value="user">普通用户</option>
+      <option value="admin">管理员</option>
+    </select>
+    <select class="ipt" id="s-status" style="width:130px">
+      <option value="">全部状态</option>
+      <option value="active">启用</option>
+      <option value="disabled">停用</option>
+    </select>
+    <button class="btn" onclick="loadUsers()">查询</button>
+    <button class="btn green" onclick="openAdd()">+ 新增账号</button>
+    <button class="btn red" onclick="batchDelete()">批量删除</button>
+    <div class="msg" id="msg" style="margin-left:8px"></div>
+  </div>
+
+  <div class="tbl-wrap">
+  <table class="tbl" id="tbl">
+    <thead><tr>
+      <th><input type="checkbox" id="chk-all" onclick="toggleAll(this)"></th>
+      <th>ID</th><th>用户名</th><th>身份</th><th>职务</th>
+      <th>状态</th><th>最后登录</th><th>注册时间</th><th>操作</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<!-- 新增账号 -->
+<div class="modal-mask" id="add-modal">
+  <div class="modal">
+    <h3>新增账号</h3>
+    <div class="form-line"><label>用户名</label><input id="a-username"></div>
+    <div class="form-line"><label>身份</label>
+      <select id="a-identity"><option value="user">普通用户</option><option value="admin">管理员</option></select>
+    </div>
+    <div class="form-line"><label>职务（普通用户填写）</label><input id="a-duty" placeholder="如：运维工程师 / 数据管理员"></div>
+    <div class="form-line"><label>密码 <span style="color:#999;font-size:11px">≥8位，含大小写字母+数字</span></label><input type="password" id="a-password"></div>
+    <div class="form-line"><label>确认密码</label><input type="password" id="a-password2"></div>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('add-modal')">取消</button>
+      <button class="btn" onclick="doAdd()">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 重置密码 -->
+<div class="modal-mask" id="reset-modal">
+  <div class="modal">
+    <h3>重置密码 — <span id="r-name"></span></h3>
+    <div class="form-line"><label>新密码</label><input type="password" id="r-password" placeholder="≥8位，含大小写字母+数字"></div>
+    <div class="form-line"><label>确认新密码</label><input type="password" id="r-password2"></div>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('reset-modal')">取消</button>
+      <button class="btn" onclick="doReset()">确认重置</button>
+    </div>
+  </div>
+</div>
+
+<!-- 编辑职务 -->
+<div class="modal-mask" id="edit-modal">
+  <div class="modal">
+    <h3>编辑用户职务 — <span id="e-name"></span></h3>
+    <div class="form-line"><label>职务</label><input id="e-duty" placeholder="如：运维工程师 / 数据管理员"></div>
+    <div class="modal-foot">
+      <button class="btn gray" onclick="closeModal('edit-modal')">取消</button>
+      <button class="btn" onclick="doEditDuty()">保存</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let users = [];
+let _rCtx = null;  // {username, identity}
+let _eName = null;
+
+function toggleAll(el){ document.querySelectorAll('.chk').forEach(c=>c.checked=el.checked); }
+
+async function loadUsers() {
+  const p = new URLSearchParams();
+  const kw = document.getElementById('s-kw').value.trim();
+  const ident = document.getElementById('s-identity').value;
+  const status = document.getElementById('s-status').value;
+  if(kw) p.set('kw', kw);
+  if(ident) p.set('identity', ident);
+  const d = await api('/api/users?' + p.toString());
+  users = d.data;
+
+  // 统计面板
+  const st = d.stats || {};
+  document.getElementById('user-stats').innerHTML = `
+    <div style="text-align:center;min-width:80px"><div style="font-size:20px;font-weight:bold;color:#4da3ff">${st.total||0}</div><div style="font-size:12px;color:#888">总账号</div></div>
+    <div style="text-align:center;min-width:80px"><div style="font-size:20px;font-weight:bold;color:#34a06f">${st.active||0}</div><div style="font-size:12px;color:#888">启用中</div></div>
+    <div style="text-align:center;min-width:80px"><div style="font-size:20px;font-weight:bold;color:#e64545">${st.disabled||0}</div><div style="font-size:12px;color:#888">已停用</div></div>
+    <div style="text-align:center;min-width:80px"><div style="font-size:20px;font-weight:bold;color:#f0a03c">${st.admin_cnt||0}</div><div style="font-size:12px;color:#888">管理员</div></div>
+    <div style="margin-left:auto;font-size:12px;color:#888">密码策略：≥8位，含大小写字母和数字</div>`;
+
+  // 状态过滤（前端二次过滤 status）
+  const list = status ? users.filter(u=>u.status===status) : users;
+
+  const tb = document.querySelector('#tbl tbody');
+  tb.innerHTML = list.map(u => {
+    const isAdmin = u.identity === 'admin';
+    const isBuiltInAdmin = isAdmin && ['su_1','su_2'].includes(u.username);
+    const isSelf = u.username === {{ session.get('username')|tojson }};
+    const statusTag = u.status === 'disabled'
+      ? '<span class="tag red">已停用</span>'
+      : '<span class="tag green">启用中</span>';
+
+    // 操作按钮
+    let btns = '';
+    if(!isAdmin){
+      btns += `<button class="btn sm" onclick="openEditDuty('${u.username}','${(u.duty||'').replace(/'/g,"\\'")}')">编辑</button>`;
+      btns += `<button class="btn sm ${u.status==='active'?'gray':'green'}" onclick="toggleStatus('${u.username}','user')">${u.status==='active'?'停用':'启用'}</button>`;
+    }
+    btns += `<button class="btn sm" onclick="openReset('${u.username}','${u.identity}')">重置密码</button>`;
+    if(!isBuiltInAdmin && !isSelf){
+      btns += `<button class="btn sm red" onclick="doDel('${u.username}','${u.identity}')">删除</button>`;
+    } else if(isBuiltInAdmin){
+      btns += `<span style="color:#aaa;font-size:11px">内置</span>`;
+    }
+    return `<tr>
+      <td>${!isAdmin?'<input type="checkbox" class="chk" value="'+u.id+'">':''}</td>
+      <td>${u.id}</td>
+      <td><b>${u.username}</b>${isSelf?' <span style="font-size:10px;color:#4da3ff">(我)</span>':''}</td>
+      <td><span class="tag ${isAdmin?'orange':'blue'}">${isAdmin?'管理员':'普通用户'}</span></td>
+      <td>${u.duty||'-'}</td>
+      <td>${statusTag}</td>
+      <td>${u.last_login||'-'}</td>
+      <td>${u.created_at||'-'}</td>
+      <td>${btns}</td></tr>`;
+  }).join('') || '<tr><td colspan="9" style="text-align:center;color:#999;padding:24px">暂无符合条件的账号</td></tr>';
+}
+
+// ============ 新增 ============
+function openAdd(){
+  ['a-username','a-duty','a-password','a-password2'].forEach(i=>document.getElementById(i).value='');
+  openModal('add-modal');
+}
+async function doAdd(){
+  const d = await api('/api/users/add','POST',{
+    username: v('a-username'), identity: v('a-identity'), duty: v('a-duty'),
+    password: v('a-password'), password2: v('a-password2')});
+  showMsg(document.getElementById('msg'), d.ok, d.msg);
+  if(d.ok){ closeModal('add-modal'); loadUsers(); }
+}
+
+// ============ 重置密码 ============
+function openReset(name, identity){
+  _rCtx = {username:name, identity: identity==='管理员'?'admin':'user'};
+  document.getElementById('r-name').textContent = name;
+  ['r-password','r-password2'].forEach(i=>document.getElementById(i).value='');
+  openModal('reset-modal');
+}
+async function doReset(){
+  const d = await api('/api/users/reset','POST',{..._rCtx,
+    password: v('r-password'), password2: v('r-password2')});
+  showMsg(document.getElementById('msg'), d.ok, d.msg);
+  if(d.ok) closeModal('reset-modal');
+}
+
+// ============ 编辑职务 ============
+function openEditDuty(name, duty){
+  _eName = name;
+  document.getElementById('e-name').textContent = name;
+  document.getElementById('e-duty').value = duty || '';
+  openModal('edit-modal');
+}
+async function doEditDuty(){
+  const d = await api('/api/users/update','POST',{username:_eName, duty: v('e-duty')});
+  showMsg(document.getElementById('msg'), d.ok, d.msg);
+  if(d.ok){ closeModal('edit-modal'); loadUsers(); }
+}
+
+// ============ 启用/停用 ============
+async function toggleStatus(name, identity){
+  const d = await api('/api/users/toggle_status','POST',{username:name, identity});
+  showMsg(document.getElementById('msg'), d.ok, d.msg);
+  if(d.ok) loadUsers();
+}
+
+// ============ 删除 ============
+async function doDel(name, identity){
+  if(!confirm(`确定删除账号 ${name} 吗？此操作不可恢复！`)) return;
+  const d = await api('/api/users/delete','POST',{username:name, identity: identity==='管理员'?'admin':'user'});
+  showMsg(document.getElementById('msg'), d.ok, d.msg);
+  if(d.ok) loadUsers();
+}
+
+// ============ 批量删除 ============
+async function batchDelete(){
+  const ids = [...document.querySelectorAll('.chk:checked')].map(c=>+c.value);
+  if(!ids.length){ showMsg(document.getElementById('msg'),false,'请勾选要删除的普通用户'); return; }
+  if(!confirm(`确定批量删除选中的 ${ids.length} 个账号吗？此操作不可恢复！`)) return;
+  const d = await api('/api/users/delete','POST',{ids, identity:'user'});
+  showMsg(document.getElementById('msg'), d.ok, d.msg);
+  if(d.ok) loadUsers();
+}
+
+function v(id){ return document.getElementById(id).value.trim(); }
+
+loadUsers();
+</script>
+{% endblock %}

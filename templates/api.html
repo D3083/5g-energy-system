@@ -1,0 +1,214 @@
+{% extends 'base.html' %}
+{% block title %}开放 API{% endblock %}
+{% block page_title %}🔌 开放 API{% endblock %}
+{% block breadcrumb %} / 系统管理 / 开放API{% endblock %}
+{% block quickbar %}
+<a href="/api/v1/health" target="_blank">❤️ 健康检查</a>
+<a href="/api/v1/openapi.json" target="_blank">📄 OpenAPI 规范</a>
+<a href="/records">📋 能耗数据</a>
+<a href="/reports">📑 报表导出</a>
+{% endblock %}
+{% block content %}
+<style>
+.api-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:14px}
+.kpi-mini{background:#fff;border:1px solid #e3e8ef;border-radius:8px;padding:12px 14px}
+.kpi-mini b{display:block;font-size:19px;color:#1c4e8c;margin-top:4px}
+.kpi-mini span{font-size:12px;color:#888}
+.method{display:inline-block;min-width:56px;text-align:center;padding:2px 8px;border-radius:4px;
+  font-size:11px;font-weight:bold;color:#fff;margin-right:8px}
+.m-get{background:#2e9e5b}.m-post{background:#2b6cb0}.m-put{background:#c07b18}
+.m-patch{background:#7a4fbf}.m-delete{background:#c0392b}
+.ep-row{padding:7px 10px;border-bottom:1px solid #f0f2f5;font-size:13px;cursor:pointer;display:flex;align-items:center}
+.ep-row:hover{background:#f5f9ff}
+.ep-path{font-family:Consolas,Monaco,monospace;color:#333;flex:1}
+.ep-desc{color:#888;font-size:12px;margin-left:10px}
+.keybox{display:flex;gap:8px;align-items:center;margin-top:8px}
+.keybox input{flex:1;font-family:Consolas,Monaco,monospace;font-size:12px}
+pre.out{background:#1e1e1e;color:#dcdcdc;padding:12px;border-radius:6px;font-size:12px;
+  max-height:340px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.tbl .mono{font-family:Consolas,Monaco,monospace}
+</style>
+
+<div class="card">
+  <div class="card-title">接口概览</div>
+  <div class="api-grid">
+    <div class="kpi-mini"><span>Base URL</span><b style="font-size:15px">/api/v1</b></div>
+    <div class="kpi-mini"><span>API 版本</span><b>{{ version }}</b></div>
+    <div class="kpi-mini"><span>接口数量</span><b>{{ endpoints|length }}</b></div>
+    <div class="kpi-mini"><span>限流（每分钟）</span><b>{{ rate_limit }} 次</b></div>
+  </div>
+  <div style="font-size:12px;color:#666;line-height:1.9">
+    鉴权方式：请求头 <code>X-API-Key</code>（或 <code>Authorization: Bearer &lt;key&gt;</code>、<code>?api_key=</code>）；
+    也兼容浏览器登录会话。统一响应格式
+    <code>{"code":0,"message":"ok","data":...,"timestamp":"..."}</code>，<code>code≠0</code> 即错误。
+  </div>
+</div>
+
+{% if role == 'admin' %}
+<div class="card">
+  <div class="card-title">API 密钥管理</div>
+  <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+    <div class="form-line" style="margin:0"><label>密钥名称</label><input id="tk-name" placeholder="如：监控系统 / 第三方报表"></div>
+    <div class="form-line" style="margin:0"><label>权限</label>
+      <select id="tk-role"><option value="user">普通（读写业务接口）</option><option value="admin">管理员（可管理密钥/策略）</option></select>
+    </div>
+    <div class="form-line" style="margin:0"><label>有效期（天，0=长期）</label><input id="tk-days" type="number" value="0" min="0"></div>
+    <button class="btn" onclick="createToken()">创建密钥</button>
+  </div>
+  <div class="msg" id="tk-msg" style="display:none"></div>
+  <div class="keybox" id="tk-new" style="display:none">
+    <input id="tk-key" readonly>
+    <button class="btn sm" onclick="copyKey()">复制</button>
+  </div>
+  <div class="tbl-wrap" style="margin-top:12px">
+    <table class="tbl">
+      <thead><tr><th>名称</th><th>前缀</th><th>归属</th><th>权限</th><th>状态</th><th>创建时间</th><th>最近使用</th><th>到期</th><th>操作</th></tr></thead>
+      <tbody id="tk-body"><tr><td colspan="9" style="text-align:center;color:#aaa">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-title">接口目录
+    <span style="font-weight:normal;font-size:12px;color:#888;margin-left:8px">点击任意接口可直接填入下方在线调试</span>
+  </div>
+  {% for tag, items in endpoints|groupby(2) %}
+  <div style="margin-bottom:12px">
+    <div style="font-size:13px;font-weight:bold;color:#1c4e8c;padding:6px 10px;background:#f0f5ff;border-radius:4px">{{ tag }}</div>
+    {% for m, path, _tag, desc in items %}
+    <div class="ep-row" onclick="fillConsole('{{ m }}','{{ path }}')">
+      <span class="method m-{{ m|lower }}">{{ m }}</span>
+      <span class="ep-path">/api/v1{{ path }}</span>
+      <span class="ep-desc">{{ desc }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <div class="card-title">在线调试</div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
+    <div class="form-line" style="margin:0;min-width:120px"><label>方法</label>
+      <select id="cc-method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select>
+    </div>
+    <div class="form-line" style="margin:0;flex:1;min-width:260px"><label>路径</label>
+      <input id="cc-path" placeholder="/api/v1/forecast?horizon=7"></div>
+    <div class="form-line" style="margin:0;min-width:240px"><label>API Key（留空则用当前登录会话）</label>
+      <input id="cc-key" placeholder="sk-..."></div>
+    <button class="btn" onclick="send()">发送请求</button>
+  </div>
+  <div class="form-line" style="margin:0 0 10px"><label>请求体（JSON，仅 POST/PUT/PATCH 需要）</label>
+    <textarea id="cc-body" rows="4" style="width:100%;font-family:Consolas,Monaco,monospace;font-size:12px"></textarea>
+  </div>
+  <pre class="out" id="cc-out">// 响应将显示在这里</pre>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const IS_ADMIN = {{ 'true' if role == 'admin' else 'false' }};
+const savedKey = localStorage.getItem('api_key') || '';
+if (savedKey) document.getElementById('cc-key').value = savedKey;
+document.getElementById('cc-key').addEventListener('change', e => {
+  localStorage.setItem('api_key', e.target.value.trim());
+});
+
+function fillConsole(method, path){
+  document.getElementById('cc-method').value = method;
+  document.getElementById('cc-path').value = '/api/v1' + path;
+  document.getElementById('cc-out').textContent = '// 请将路径中的 {id} 替换为实际 ID 后发送';
+}
+
+async function createToken(){
+  const name = document.getElementById('tk-name').value.trim();
+  if(!name){ alert('请输入密钥名称'); return; }
+  const body = {name, role: document.getElementById('tk-role').value,
+                expires_days: Number(document.getElementById('tk-days').value || 0)};
+  const r = await fetch('/api/v1/tokens', {method:'POST', headers:{'Content-Type':'application/json'},
+                credentials:'same-origin', body: JSON.stringify(body)});
+  const d = await r.json();
+  const msg = document.getElementById('tk-msg');
+  msg.style.display = 'block';
+  if(d.code !== 0){ msg.style.color = '#c0392b'; msg.textContent = d.message; return; }
+  msg.style.color = '#2e9e5b'; msg.textContent = '创建成功，密钥明文仅显示一次，请立即复制保存';
+  document.getElementById('tk-new').style.display = 'flex';
+  document.getElementById('tk-key').value = d.data.api_key;
+  loadTokens();
+}
+
+function copyKey(){
+  const el = document.getElementById('tk-key');
+  el.select(); document.execCommand('copy');
+  alert('已复制到剪贴板');
+}
+
+async function loadTokens(){
+  if(!IS_ADMIN) return;
+  const r = await fetch('/api/v1/tokens', {credentials:'same-origin'});
+  const d = await r.json();
+  const body = document.getElementById('tk-body');
+  if(d.code !== 0){ body.innerHTML = `<tr><td colspan="9" style="text-align:center;color:#c0392b">${d.message}</td></tr>`; return; }
+  if(!d.data.length){ body.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#aaa">暂无密钥</td></tr>'; return; }
+  body.innerHTML = d.data.map(t => `<tr>
+    <td>${t.name}</td><td class="mono">${t.prefix}…</td><td>${t.owner}</td>
+    <td>${t.role === 'admin' ? '管理员' : '普通'}</td>
+    <td style="color:${t.status === 'active' ? '#2e9e5b' : '#c0392b'}">${t.status === 'active' ? '启用' : '已吊销'}</td>
+    <td>${t.created_at || ''}</td><td>${t.last_used || '—'}</td><td>${t.expires_at || '长期'}</td>
+    <td>
+      <button class="btn sm gray" onclick="rotateToken(${t.id})">轮换</button>
+      <button class="btn sm red" onclick="revokeToken(${t.id})">吊销</button>
+    </td></tr>`).join('');
+}
+
+async function rotateToken(id){
+  if(!confirm('轮换后旧密钥立即失效，确定继续？')) return;
+  const r = await fetch(`/api/v1/tokens/${id}/rotate`, {method:'POST', credentials:'same-origin'});
+  const d = await r.json();
+  alert(d.code === 0 ? ('新密钥：' + d.data.api_key + '\n请立即保存') : d.message);
+  loadTokens();
+}
+
+async function revokeToken(id){
+  if(!confirm('确定吊销该密钥？')) return;
+  const r = await fetch(`/api/v1/tokens/${id}`, {method:'DELETE', credentials:'same-origin'});
+  const d = await r.json();
+  if(d.code !== 0) alert(d.message);
+  loadTokens();
+}
+
+async function send(){
+  const method = document.getElementById('cc-method').value;
+  let path = document.getElementById('cc-path').value.trim();
+  if(!path){ alert('请输入路径'); return; }
+  if(path.includes('{id}')){ alert('请将 {id} 替换为实际 ID'); return; }
+  if(!path.startsWith('/api/v1')) path = '/api/v1' + (path.startsWith('/') ? path : '/' + path);
+  const key = document.getElementById('cc-key').value.trim();
+  const headers = {};
+  if(key) headers['X-API-Key'] = key;
+  const opts = {method, headers, credentials:'same-origin'};
+  if(['POST','PUT','PATCH'].includes(method)){
+    const raw = document.getElementById('cc-body').value.trim();
+    if(raw){ headers['Content-Type'] = 'application/json'; opts.body = raw; }
+  }
+  const out = document.getElementById('cc-out');
+  out.textContent = '请求中…';
+  try{
+    const t0 = performance.now();
+    const r = await fetch(path, opts);
+    const ct = r.headers.get('content-type') || '';
+    const cost = Math.round(performance.now() - t0);
+    if(ct.includes('application/json')){
+      const d = await r.json();
+      out.textContent = `HTTP ${r.status}  ${cost}ms\n` + JSON.stringify(d, null, 2);
+    } else {
+      out.textContent = `HTTP ${r.status}  ${cost}ms\n（二进制/文件响应）` +
+                        (r.headers.get('content-disposition') ? '\n' + r.headers.get('content-disposition') : '');
+    }
+  }catch(e){ out.textContent = '请求失败：' + e; }
+}
+
+loadTokens();
+</script>
+{% endblock %}

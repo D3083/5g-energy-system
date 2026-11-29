@@ -1,0 +1,208 @@
+<style>
+.screen{display:none;position:fixed;inset:0;z-index:1000;box-sizing:border-box;width:100%;height:100vh;min-height:100vh;overflow-y:auto;padding:16px 20px 18px;color:#d9ecff;background:
+  radial-gradient(circle at 50% 0,rgba(21,91,160,.22),transparent 42%),#050f24}
+.screen.active{display:block}
+.screen-head{height:62px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #1e527f;margin-bottom:14px}
+.screen-title{font-size:27px;font-weight:700;letter-spacing:3px;color:#eef8ff;text-shadow:0 0 18px #248bd0}
+.screen-sub{font-size:12px;color:#75a9cc;letter-spacing:1px;margin-top:4px}
+.screen-tools{display:flex;align-items:center;gap:12px;font-size:12px;color:#8cb9d8}
+.screen-tools a,.screen-tools button{color:#9edaff;background:#0b2744;border:1px solid #24628e;border-radius:4px;padding:6px 12px;text-decoration:none;cursor:pointer}
+.screen-kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:14px}
+.screen-kpi{padding:12px 16px;background:linear-gradient(135deg,rgba(16,52,86,.94),rgba(7,30,56,.94));border:1px solid #174f7c;border-radius:6px;position:relative;overflow:hidden}
+.screen-kpi:after{content:'';position:absolute;left:0;bottom:0;width:42%;height:2px;background:#25b7ff;box-shadow:0 0 8px #25b7ff}
+.screen-kpi .v{font-size:27px;font-weight:700;color:#fff;font-family:Arial,sans-serif}
+.screen-kpi .v small{font-size:12px;color:#83b9db;font-weight:400;margin-left:4px}
+.screen-kpi .l{font-size:12px;color:#85b4d3;margin-top:5px}
+.screen-kpi.warn .v{color:#ffbd66}.screen-kpi.danger .v{color:#ff7373}.screen-kpi.good .v{color:#54e2b0}
+.screen-grid{display:grid;grid-template-columns:1fr 1.65fr 1fr;grid-template-rows:340px 310px;gap:14px}
+.panel{background:rgba(7,28,52,.9);border:1px solid #174f7c;border-radius:6px;padding:12px 14px;min-width:0;overflow:hidden;box-shadow:inset 0 0 24px rgba(22,101,161,.08)}
+.panel h3{font-size:15px;color:#bde6ff;margin:0 0 8px;padding:0 0 8px;border-left:0;border-bottom:1px solid #174568;font-weight:600;letter-spacing:1px}
+.panel h3 span{float:right;font-size:11px;color:#6698b9;font-weight:400;letter-spacing:0}
+.screen-chart{height:calc(100% - 34px);min-height:0}
+.ops-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
+.ops-item{text-align:center;padding:6px 2px;background:#0b2744;border-radius:4px}
+.ops-item b{display:block;font-size:20px;color:#fff}.ops-item span{font-size:11px;color:#76a9c9}
+.rank-list{padding:0 4px}
+.rank-row{display:grid;grid-template-columns:24px 1fr 74px;align-items:center;gap:7px;padding:8px 0;border-bottom:1px solid rgba(41,91,130,.45);font-size:12px}
+.rank-row .no{width:20px;height:20px;line-height:20px;text-align:center;border-radius:3px;background:#123e62;color:#7fc7ef}
+.rank-row:nth-child(-n+3) .no{background:#b76725;color:#fff}
+.rank-row .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c5e4f8}
+.rank-row .value{text-align:right;color:#ffca78;font-family:Arial,sans-serif}
+.screen-foot{display:flex;justify-content:center;gap:42px;padding-top:13px;color:#75a9cc;font-size:12px}
+.screen-foot b{color:#d9ecff}
+@media(max-width:1200px){.screen-kpis{grid-template-columns:repeat(3,1fr)}.screen-grid{grid-template-columns:1fr;grid-template-rows:repeat(6,330px)}.screen-title{font-size:21px}}
+</style>
+
+<div class="screen" id="leader-screen">
+  <div class="screen-head">
+    <div>
+      <div class="screen-title">5G基站能耗智能决策驾驶舱</div>
+      <div class="screen-sub">南宁城区 · 能耗态势 / 服务履约 / 节能成效</div>
+    </div>
+    <div class="screen-tools">
+      <span id="screen-time"></span>
+      <span>每60秒自动刷新</span>
+      <button type="button" onclick="exitScreenMode()">返回工程师工作台</button>
+      <button type="button" onclick="toggleFullScreen()">全屏投放</button>
+    </div>
+  </div>
+
+  <div class="screen-kpis">
+    <div class="screen-kpi"><div class="v" id="k-stations">--</div><div class="l">覆盖基站</div></div>
+    <div class="screen-kpi"><div class="v" id="k-energy">--</div><div class="l">累计用电量</div></div>
+    <div class="screen-kpi warn"><div class="v" id="k-abnormal">--</div><div class="l">异常站点</div></div>
+    <div class="screen-kpi danger"><div class="v" id="k-alerts">--</div><div class="l">待处理告警 / 超时</div></div>
+    <div class="screen-kpi good"><div class="v" id="k-saving">--</div><div class="l">累计节电量</div></div>
+    <div class="screen-kpi good"><div class="v" id="k-carbon">--</div><div class="l">累计减碳量</div></div>
+  </div>
+
+  <div class="screen-grid">
+    <div class="panel"><h3>城区能耗排名<span>近30天 · kWh</span></h3><div id="s-district" class="screen-chart"></div></div>
+    <div class="panel"><h3>全网能耗趋势<span>按站型汇总</span></h3><div id="s-trend" class="screen-chart"></div></div>
+    <div class="panel">
+      <h3>运行服务履约<span>实时告警</span></h3>
+      <div class="ops-strip">
+        <div class="ops-item"><b id="k-sla">--</b><span>SLA达成率</span></div>
+        <div class="ops-item"><b id="k-key">--</b><span>重点区域待办</span></div>
+        <div class="ops-item"><b id="k-users">--</b><span>影响用户</span></div>
+      </div>
+      <div id="s-alert" class="screen-chart" style="height:calc(100% - 92px)"></div>
+    </div>
+    <div class="panel"><h3>设备能耗结构<span>实际占比</span></h3><div id="s-pie" class="screen-chart"></div></div>
+    <div class="panel"><h3>节能改造成效<span>改造前后日均能耗</span></h3><div id="s-saving" class="screen-chart"></div></div>
+    <div class="panel"><h3>高耗能站点<span>累计能耗 TOP6</span></h3><div id="s-rank" class="rank-list"></div></div>
+  </div>
+
+  <div class="screen-foot">
+    <span>单GB成本 <b id="f-cost">--</b></span>
+    <span>社会成本 <b id="f-social">--</b></span>
+    <span>综合成本 <b id="f-total">--</b></span>
+    <span>预计月度节能潜力 <b id="f-potential">--</b></span>
+  </div>
+</div>
+<script>
+const screenCharts = {};
+const darkText = '#9fc7df';
+function sc(id){
+  if(!screenCharts[id]) screenCharts[id]=echarts.init(document.getElementById(id));
+  return screenCharts[id];
+}
+const axisStyle = {axisLine:{lineStyle:{color:'#315c78'}},axisLabel:{color:darkText},splitLine:{lineStyle:{color:'rgba(63,109,139,.2)'}}};
+function fmt(v){ return Number(v||0).toLocaleString(); }
+function unitKpi(id,value,unit){
+  document.getElementById(id).innerHTML=fmt(value)+'<small>'+unit+'</small>';
+}
+let screenTimer = null;
+let screenClockTimer = null;
+let screenLoading = false;
+function toggleFullScreen(){
+  const el = document.getElementById('leader-screen');
+  if(!document.fullscreenElement){
+    if(el.requestFullscreen) el.requestFullscreen().catch(()=>{});
+  }else{
+    document.exitFullscreen().catch(()=>{});
+  }
+}
+function tick(){
+  document.getElementById('screen-time').textContent=new Date().toLocaleString('zh-CN',{hour12:false});
+}
+async function refreshScreen(){
+  if(screenLoading) return;
+  screenLoading = true;
+  try{ await loadScreen(); }
+  catch(e){ console.error('领导大屏刷新失败',e); }
+  finally{ screenLoading = false; }
+}
+async function enterScreenMode(){
+  const el = document.getElementById('leader-screen');
+  if(el.classList.contains('active')) return;
+  el.classList.add('active');
+  document.body.style.overflow='hidden';
+  tick();
+  screenClockTimer=setInterval(tick,1000);
+  if(el.requestFullscreen) el.requestFullscreen().catch(()=>{});
+  await refreshScreen();
+  if(!el.classList.contains('active')) return;
+  Object.values(screenCharts).forEach(c=>c.resize());
+  screenTimer=setInterval(refreshScreen,60000);
+}
+function exitScreenMode(){
+  const el = document.getElementById('leader-screen');
+  el.classList.remove('active');
+  document.body.style.overflow='';
+  clearInterval(screenTimer);
+  clearInterval(screenClockTimer);
+  screenTimer=null;
+  screenClockTimer=null;
+  if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+}
+window.addEventListener('resize',()=>Object.values(screenCharts).forEach(c=>c.resize()));
+
+async function loadScreen(){
+  const [overview,district,trend,pie,saving,rank,alerts]=await Promise.all([
+    api('/api/dashboard/overview'),api('/api/dashboard/district'),api('/api/dashboard/trend'),
+    api('/api/dashboard/pie'),api('/api/dashboard/saving'),api('/api/dashboard/rank'),api('/api/alerts/stats')
+  ]);
+  const s=overview.data.stats;
+  document.getElementById('k-stations').innerHTML=fmt(s.stations)+'<small>站</small>';
+  unitKpi('k-energy',s.total_kwh,'kWh');
+  document.getElementById('k-abnormal').innerHTML=fmt(s.abnormal_stations)+'<small>站</small>';
+  document.getElementById('k-alerts').innerHTML=fmt(s.alerts_open)+'<small> / '+fmt(s.alerts_overdue)+' 条</small>';
+  unitKpi('k-saving',s.saving_kwh,'kWh');unitKpi('k-carbon',s.carbon,'kg');
+  document.getElementById('f-cost').textContent=s.cost_per_gb!=null?'¥'+s.cost_per_gb:'待核算';
+  document.getElementById('f-social').textContent='¥'+fmt(s.social_cost);
+  document.getElementById('f-total').textContent='¥'+fmt(s.comprehensive_cost);
+  document.getElementById('f-potential').textContent=fmt(s.potential_kwh)+' kWh / ¥'+fmt(s.potential_money);
+
+  const ds=district.data.slice(0,7).reverse();
+  sc('s-district').setOption({
+    grid:{left:12,right:38,top:12,bottom:12,containLabel:true},
+    tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},
+    xAxis:{type:'value',...axisStyle},yAxis:{type:'category',data:ds.map(x=>x.district),...axisStyle},
+    series:[{type:'bar',data:ds.map(x=>x.kwh),barWidth:'52%',label:{show:true,position:'right',color:'#8fd7ff',formatter:'{c}'},
+      itemStyle:{color:{type:'linear',x:0,y:0,x2:1,y2:0,colorStops:[{offset:0,color:'#14548a'},{offset:1,color:'#28b9ee'}]}}}]
+  },true);
+
+  sc('s-trend').setOption({
+    color:['#28b9ee','#48d7ad','#ffc267','#ef7e85','#a58cf0'],
+    tooltip:{trigger:'axis'},legend:{top:2,textStyle:{color:darkText}},
+    grid:{left:48,right:22,top:45,bottom:30},
+    xAxis:{type:'category',boundaryGap:false,data:trend.months,...axisStyle},
+    yAxis:{type:'value',name:'kWh',nameTextStyle:{color:darkText},...axisStyle},
+    series:trend.series.map(x=>({name:x.name,type:'line',smooth:true,stack:'total',showSymbol:false,
+      lineStyle:{width:2},areaStyle:{opacity:.12},data:x.data}))
+  },true);
+
+  sc('s-pie').setOption({
+    color:['#28b9ee','#ffc267','#48d7ad'],tooltip:{trigger:'item',formatter:'{b}<br/>{c} kWh（{d}%）'},
+    legend:{bottom:0,textStyle:{color:darkText}},
+    series:[{type:'pie',radius:['43%','68%'],center:['50%','44%'],data:pie.actual,
+      label:{color:'#bde6ff',formatter:'{b}\n{d}%'},labelLine:{lineStyle:{color:'#5686a5'}}}]
+  },true);
+
+  sc('s-saving').setOption({
+    color:['#52738d','#48d7ad'],tooltip:{trigger:'axis',axisPointer:{type:'shadow'}},
+    legend:{top:2,textStyle:{color:darkText}},grid:{left:50,right:20,top:42,bottom:60},
+    xAxis:{type:'category',data:saving.labels.map(x=>x.split('\n')[0]),...axisStyle,axisLabel:{color:darkText,interval:0,rotate:20,fontSize:10}},
+    yAxis:{type:'value',name:'kWh/日',nameTextStyle:{color:darkText},...axisStyle},
+    series:[{name:'改造前',type:'bar',data:saving.before},{name:'改造后',type:'bar',data:saving.after}]
+  },true);
+
+  document.getElementById('s-rank').innerHTML=rank.names.slice(-6).reverse().map((name,i)=>{
+    const originalIndex=rank.names.indexOf(name);const value=rank.values[originalIndex];
+    return `<div class="rank-row"><span class="no">${i+1}</span><span class="name" title="${name}">${name}</span><span class="value">${fmt(value)}</span></div>`;
+  }).join('');
+
+  document.getElementById('k-sla').textContent=alerts.sla_rate+'%';
+  document.getElementById('k-key').textContent=alerts.key_area_open;
+  document.getElementById('k-users').textContent=fmt(alerts.affected_users);
+  sc('s-alert').setOption({
+    color:['#ff7373','#ffc267','#48d7ad','#66869e'],tooltip:{trigger:'item'},
+    legend:{bottom:0,textStyle:{color:darkText}},
+    series:[{type:'pie',radius:['42%','65%'],center:['50%','43%'],
+      label:{color:'#bde6ff',formatter:'{b} {c}'},
+      data:[{name:'待处理',value:alerts.pending},{name:'处理中',value:alerts.processing},
+            {name:'已解决',value:alerts.resolved},{name:'已忽略',value:alerts.ignored}]}]
+  },true);
+}
+</script>

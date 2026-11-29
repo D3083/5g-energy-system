@@ -1,0 +1,380 @@
+{% extends "base.html" %}
+{% set active = 'dashboard' %}
+{% block page_title %}能耗可视化看板 — 看板数据 / 汇总数据{% endblock %}
+{% block breadcrumb %}<span> / 看板展示与工程师汇总</span>{% endblock %}
+{% block quickbar %}
+<a href="/import">📥 数据入库</a>
+<a href="/records">📋 能耗明细</a>
+<a href="/anomaly">⚠️ 异常识别</a>
+<a href="/strategy">💡 节能策略</a>
+<a href="/alerts">🔔 告警中心</a>
+<a href="/cost">💼 成本核算</a>
+{% endblock %}
+{% block content %}
+<style>
+.kpi{cursor:pointer;transition:.15s}
+.kpi:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(28,78,140,.12)}
+.mod-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:10px}
+.mod-card{border:1px solid #e5eaf1;border-radius:10px;padding:11px 13px;background:#fff;position:relative;transition:.15s}
+.mod-card:hover{border-color:#bcd3ee;box-shadow:0 4px 14px rgba(28,78,140,.1)}
+.mod-card .t{display:flex;align-items:center;gap:6px;font-weight:bold;color:#1c4e8c;font-size:13.5px}
+.mod-card .m{font-size:17px;color:#222;margin:6px 0 3px;font-weight:600}
+.mod-card .s{font-size:11.5px;color:#888;line-height:1.5;min-height:32px}
+.mod-card .n{display:inline-block;margin-top:7px;font-size:11.5px;color:#1c4e8c;background:#f2f7ff;border:1px solid #dbe6f5;border-radius:12px;padding:2px 9px;text-decoration:none}
+.mod-card .n:hover{background:#e6f0ff}
+.mod-card .badge{position:absolute;right:10px;top:10px;font-size:10px;padding:1px 7px;border-radius:9px}
+.badge.ok{background:#e8f7ef;color:#1c7a4d}
+.badge.no{background:#fff1f0;color:#c0392b}
+.insight{font-size:13px;line-height:2;color:#444}
+.insight li{margin:2px 0}
+.insight a{color:#1c4e8c;text-decoration:none;border-bottom:1px dashed #9dbde2}
+.module-tabs{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}
+.module-tab{padding:13px 17px;text-align:left;border:1px solid #d8e3ef;border-radius:10px;background:#fff;color:#516579;cursor:pointer;transition:.15s}
+.module-tab b{display:block;font-size:16px;color:#284b70;margin-bottom:4px}
+.module-tab span{font-size:12px;line-height:1.5}
+.module-tab.active{border-color:#2e73b9;background:#edf6ff;box-shadow:inset 0 0 0 1px #2e73b9}
+.module-tab.active b{color:#1c4e8c}
+.dashboard-module{display:none}.dashboard-module.active{display:block}
+.module-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:4px 0 12px;padding:0 2px}
+.module-heading h2{margin:0;color:#1c4e8c;font-size:20px}
+.module-heading p{margin:4px 0 0;color:#718096;font-size:12px}
+.summary-table{width:100%;font-size:12px;border-collapse:collapse}
+.summary-table th{background:#f5f7fa;color:#465c71;font-weight:600}
+.summary-table th,.summary-table td{padding:8px 6px;border-bottom:1px solid #edf0f4;text-align:left;white-space:nowrap}
+.summary-table td a{color:#1c4e8c;text-decoration:none}
+@media(max-width:700px){.module-tabs{grid-template-columns:1fr}.module-heading{align-items:flex-start;flex-direction:column}}
+</style>
+
+<div class="module-tabs">
+  <button type="button" id="tab-view" class="module-tab active" onclick="switchDashboardModule('view')">
+    <b>📊 看板数据</b><span>值班人员、领导班子投放大屏：看趋势、结构、排名与成效，方便看</span>
+  </button>
+  <button type="button" id="tab-summary" class="module-tab" onclick="switchDashboardModule('summary')">
+    <b>🗂️ 汇总数据</b><span>工程师汇总与导出：查明细、复核异常、生成策略，方便做</span>
+  </button>
+</div>
+
+<section id="module-view" class="dashboard-module active">
+  <div class="module-heading">
+    <div><h2>看板数据</h2><p>面向值班人员与领导班子，集中展示全网能耗态势和节能成效。</p></div>
+    <button type="button" class="btn" onclick="enterScreenMode()">🖥️ 全屏投放</button>
+  </div>
+
+<div class="chart-row">
+  <div class="card" style="flex:2">
+    <h3>月度能耗趋势（按站型）
+      <a href="/statistics" class="cross-link" style="margin-left:8px">多维统计</a>
+      <a href="/records" class="cross-link">明细追溯</a></h3>
+    <div id="c-trend" class="chart"></div>
+    <div id="trend-note" style="font-size:12px;color:#666;margin-top:4px"></div>
+  </div>
+  <div class="card" style="flex:1">
+    <h3>设备类型能耗结构
+      <a href="/profile" class="cross-link" style="margin-left:4px">能耗画像</a></h3>
+    <div id="c-pie" class="chart"></div>
+    <div id="pie-note" style="font-size:12px;color:#666;margin-top:4px"></div>
+  </div>
+</div>
+
+<div class="chart-row">
+  <div class="card" style="flex:2">
+    <h3>分城区能耗强度与异常分布
+      <span style="font-size:12px;color:#888;font-weight:normal">能耗(kWh) / 强度(kWh·GB⁻¹) / 异常率</span>
+      <a href="/records" class="cross-link" style="margin-left:6px">按城区查明细</a>
+      <a href="/cost" class="cross-link">成本分摊</a></h3>
+    <div id="c-district" class="chart" style="height:300px"></div>
+  </div>
+  <div class="card" style="flex:1">
+    <h3>各场景能效比
+      <span style="font-size:12px;color:#888;font-weight:normal">实际 / 基线 / 行业</span>
+      <a href="/anomaly" class="cross-link" style="margin-left:4px">能效排名</a></h3>
+    <div id="c-scenario" class="chart" style="height:300px"></div>
+    <div id="scenario-detail" style="margin-top:6px;font-size:12px;color:#666"></div>
+  </div>
+</div>
+
+<div class="chart-row">
+  <div class="card" style="flex:1">
+    <h3>高耗能站点 TOP10
+      <a href="/records?abnormal=1" class="cross-link" style="margin-left:8px">异常数据</a>
+      <a href="/strategy" class="cross-link">一键生成策略</a></h3>
+    <div id="c-rank" class="chart" style="height:340px"></div>
+  </div>
+  <div class="card" style="flex:1">
+    <h3>节能改造前后对比
+      <a href="/tracking" class="cross-link" style="margin-left:8px">成效跟踪</a>
+      <a href="/cost" class="cross-link">收益核算</a></h3>
+    <div id="c-saving" class="chart" style="height:340px"></div>
+  </div>
+</div>
+
+</section>
+
+<section id="module-summary" class="dashboard-module">
+  <div class="module-heading">
+    <div><h2>汇总数据</h2><p>面向工程师，把汇总、导出、异常复核和节能处置集中在同一模块。</p></div>
+  </div>
+
+  <div class="kpi-row" id="kpi-row"></div>
+
+  <div class="card" id="overview">
+    <h3>关键环节运行态势
+      <span style="font-size:12px;color:#888;font-weight:normal">（数据、异常、策略、告警、运维、成本、成效各环节指标与待办，点击直达处置）</span></h3>
+    <div class="mod-grid" id="mod-grid"></div>
+  </div>
+
+  <div class="card">
+    <h3>城区汇总数据（近30天）
+      <span style="font-size:12px;color:#888;font-weight:normal">用电量、话务量、强度、异常率与电费统一汇总</span>
+      <a class="cross-link" href="/api/dashboard/district/export" style="margin-left:8px">导出城区汇总 CSV</a></h3>
+    <div id="district-tbl" style="margin-top:6px;overflow-x:auto"></div>
+  </div>
+
+  <div class="card">
+    <h3>高耗站点处置清单
+      <span style="font-size:12px;color:#888;font-weight:normal">按累计能耗排序，直接查明细或生成华为 MML 命令</span></h3>
+    <div id="rank-tbl" style="margin-top:6px;overflow-x:auto"></div>
+  </div>
+
+  <div class="card">
+    <h3>深度解读与下一步动作
+    <span style="font-size:12px;color:#888;font-weight:normal">（系统按数据自动生成的结论，每条均可直达对应处置页面）</span></h3>
+    <ul class="insight" id="insights"></ul>
+  </div>
+</section>
+{% endblock %}
+{% block script %}
+<script>
+const charts = {};
+function mk(id){ if(!charts[id]) charts[id] = echarts.init(document.getElementById(id)); return charts[id]; }
+window.addEventListener('resize', ()=>Object.values(charts).forEach(c=>c.resize()));
+let OV = null;
+function switchDashboardModule(name){
+  ['view','summary'].forEach(key=>{
+    document.getElementById('module-'+key).classList.toggle('active',key===name);
+    document.getElementById('tab-'+key).classList.toggle('active',key===name);
+  });
+  if(name==='view') requestAnimationFrame(()=>Object.values(charts).forEach(c=>c.resize()));
+}
+
+// ============ 0. 运行态势 + KPI ============
+(async ()=>{
+  const d = await api('/api/dashboard/overview');
+  OV = d.data;
+  const s = d.data.stats;
+  const kpi = (label, val, sub, href, color) => `
+    <div class="kpi" style="${color?'border-left:3px solid '+color:''}" onclick="location.href='${href}'">
+      <div class="num">${val}</div><div class="lbl">${label}</div>
+      <div style="font-size:10.5px;color:#9aa5b5;margin-top:3px">${sub} →</div></div>`;
+  document.getElementById('kpi-row').innerHTML =
+    kpi('覆盖基站 / 记录', `${s.stations} 站`, `${s.records.toLocaleString()} 条 · ${s.days} 天`, '/records', '#4da3ff') +
+    kpi('累计用电量', s.total_kwh.toLocaleString()+' kWh', '查看能耗明细', '/records', '#1c4e8c') +
+    kpi('异常站点 / 记录', `${s.abnormal_stations} 站`, `${s.abnormal_records.toLocaleString()} 条待复核`, '/anomaly', '#e08a1e') +
+    kpi('待处理告警（超时）', `${s.alerts_open} 条`, `${s.alerts_overdue} 条已超 SLA · 重点区 ${s.key_area_open}`, '/alerts', '#e64545') +
+    kpi('节能动作推进', `${s.actions} 条`, `${s.actions_closed} 条已归档 · ${s.trackings_done}/${s.trackings} 已评估`, '/strategy', '#7c5cd6') +
+    kpi('单GB成本 / 社会成本', s.cost_per_gb!=null?('¥'+s.cost_per_gb):'—', '综合 ¥'+(s.comprehensive_cost||0).toLocaleString(), '/cost', '#34a06f');
+
+  document.getElementById('mod-grid').innerHTML = d.data.modules.map(m=>`
+    <div class="mod-card">
+      <span class="badge ${m.closed?'ok':'no'}">${m.closed?'正常':'待处置'}</span>
+      <div class="t">${m.icon} ${m.name}</div>
+      <div class="m">${m.metric}</div>
+      <div class="s">${m.status}</div>
+      <a class="n" href="${m.next_link}">下一步：${m.next} →</a>
+    </div>`).join('');
+
+  // 深度解读
+  const items = [
+    `能耗结构：${s.days} 天累计 <b>${s.total_kwh.toLocaleString()} kWh</b>，覆盖 ${s.stations} 个基站；
+     <a href="/statistics">查看多维同比/环比</a>`,
+    `异常识别：<b style="color:#e08a1e">${s.abnormal_stations} 个站点</b>存在偏离，共 ${s.abnormal_records.toLocaleString()} 条记录；
+     <a href="/anomaly">查看方向/归因/分级</a> · <a href="/records?abnormal=1">复核原始数据</a>`,
+    `节能潜力：按异常站点 12% 保守节电率测算，月可节电 <b>${s.potential_kwh.toLocaleString()} kWh</b>，
+     折合 <b style="color:#34a06f">¥${s.potential_money.toLocaleString()}</b>；<a href="/strategy">生成 MML 节能脚本</a>`,
+    `服务履约：待处理告警 ${s.alerts_open} 条，其中 <b style="color:#c0392b">${s.alerts_overdue} 条已超 SLA</b>，
+     重点保障区域 ${s.key_area_open} 条；<a href="/alerts?sla=overdue">优先处置超时工单</a> · <a href="/timeline">查看保障日历</a>`,
+    `成本核算：企业单GB成本 <b>¥${s.cost_per_gb||'—'}</b>，社会成本 <b>¥${(s.social_cost||0).toLocaleString()}</b>，
+     综合成本 <b style="color:#c0392b">¥${(s.comprehensive_cost||0).toLocaleString()}</b>；
+     <a href="/cost">查看分项与社会成本参数</a>`,
+    `成效验证：已评估改造 <b>${s.trackings_done}/${s.trackings}</b> 项，累计节电 ${s.saving_kwh.toLocaleString()} kWh、
+     减碳 ${s.carbon.toLocaleString()} kg；<a href="/tracking">登记并评估新项目</a>`,
+  ];
+  document.getElementById('insights').innerHTML = items.map(x=>`<li>${x}</li>`).join('');
+})();
+
+// ============ 1. 月度能耗趋势 ============
+(async ()=>{
+  const d = await api('/api/dashboard/trend');
+  mk('c-trend').setOption({
+    color:['#4da3ff','#34a06f','#f0a03c','#e64545','#7c5cd6'],
+    tooltip:{trigger:'axis'},
+    legend:{bottom:0},
+    grid:{left:70,right:30,top:20,bottom:50},
+    xAxis:{type:'category', boundaryGap:false, data:d.months},
+    yAxis:{type:'value', name:'kWh'},
+    series: d.series.map(s=>({name:s.name, type:'line', stack:'total', smooth:true,
+      areaStyle:{opacity:.2}, emphasis:{focus:'series'}, data:s.data}))
+  });
+  const totals = d.months.map((_,i)=>d.series.reduce((a,s)=>a+(s.data[i]||0),0));
+  let note = '';
+  if(totals.length>=2){
+    const last=totals[totals.length-1], prev=totals[totals.length-2];
+    const pct = prev? ((last-prev)/prev*100).toFixed(1):0;
+    note = `最新月 ${last.toFixed(0)} kWh，环比 <b style="color:${pct>0?'#e64545':'#34a06f'}">${pct>0?'+':''}${pct}%</b>`
+      + (pct>0?'，建议排查高耗站点 <a href="/anomaly">进入异常识别 →</a>':'，节能成效显现 <a href="/tracking">查看改造记录 →</a>');
+  }
+  document.getElementById('trend-note').innerHTML = note;
+})();
+
+// ============ 2. 设备能耗结构 ============
+(async ()=>{
+  const d = await api('/api/dashboard/pie');
+  mk('c-pie').setOption({
+    tooltip:{trigger:'item', formatter:function(p){
+      const it = d.deltas.find(x=>x.name===p.name);
+      if(!it) return p.name+': '+p.value+' kWh';
+      return `<b>${p.name}</b><br/>实际 ${it.actual_ratio}% / 标准 ${it.expected_ratio}%<br/>偏差 ${it.delta_pct>0?'+':''}${it.delta_pct}%`;
+    }},
+    legend:{bottom:0},
+    series:[{type:'pie', radius:['42%','68%'], center:['50%','45%'],
+      label:{formatter:'{b}\n{d}%', fontSize:11},
+      color:['#4da3ff','#f0a03c','#34a06f'],
+      data: d.actual.map(x=>({name:x.name, value:x.value}))}]
+  });
+  const bad = d.deltas.filter(x=>Math.abs(x.delta_pct)>5);
+  document.getElementById('pie-note').innerHTML = bad.length
+    ? bad.map(x=>`<span style="color:${x.delta_pct>0?'#e64545':'#34a06f'}">${x.name} 偏差 ${x.delta_pct>0?'+':''}${x.delta_pct}%</span>`).join('　')
+      + `　<a href="/strategy">结构优化策略 →</a>`
+    : '<span style="color:#34a06f">✓ 各设备占比符合行业标准（射频55%/基带30%/配套15%）</span>';
+})();
+
+// ============ 3. 分城区能耗强度 ============
+(async ()=>{
+  const d = await api('/api/dashboard/district');
+  const rows = d.data;
+  if(!rows.length) return;
+  mk('c-district').setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'}},
+    legend:{bottom:0, data:['用电量','能耗强度','异常率']},
+    grid:{left:60,right:60,top:30,bottom:50},
+    xAxis:{type:'category', data:rows.map(r=>r.district)},
+    yAxis:[
+      {type:'value', name:'kWh'},
+      {type:'value', name:'kWh/GB · %', min:0}
+    ],
+    series:[
+      {name:'用电量', type:'bar', barWidth:'34%',
+        itemStyle:{color:'#4da3ff', borderRadius:[4,4,0,0]},
+        data:rows.map(r=>r.kwh)},
+      {name:'能耗强度', type:'line', yAxisIndex:1, smooth:true, symbolSize:7,
+        itemStyle:{color:'#7c5cd6'},
+        data:rows.map(r=>r.kwh_per_gb)},
+      {name:'异常率', type:'line', yAxisIndex:1, smooth:true, symbolSize:6,
+        lineStyle:{type:'dashed'}, itemStyle:{color:'#e64545'},
+        data:rows.map(r=>r.abnormal_ratio)},
+    ]
+  });
+  mk('c-district').on('click', p=>{
+    const r = rows[p.dataIndex];
+    if(r) location.href='/records?district=' + encodeURIComponent(r.district);
+  });
+  document.getElementById('district-tbl').innerHTML = `
+    <table class="summary-table">
+      <thead><tr style="background:#f5f7fa"><th style="padding:4px">城区</th><th>站点</th>
+        <th>用电量</th><th>话务量(GB)</th><th>能耗强度</th><th>异常率</th><th>夜间占比</th><th>电费(元)</th><th>处置</th></tr></thead>
+      <tbody>${rows.map(r=>`<tr>
+        <td><a href="/records?district=${encodeURIComponent(r.district)}" style="color:#1c4e8c">${r.district}</a></td>
+        <td>${r.stations}</td><td>${r.kwh.toLocaleString()}</td><td>${r.gb.toLocaleString()}</td>
+        <td>${r.kwh_per_gb!=null?r.kwh_per_gb:'—'}</td>
+        <td style="color:${r.abnormal_ratio>5?'#e64545':'#666'}">${r.abnormal_ratio}%</td>
+        <td>${r.night_ratio}%</td><td>${r.cost.toLocaleString()}</td>
+        <td><a href="/anomaly" style="color:#e08a1e">异常</a> ·
+            <a href="/cost" style="color:#34a06f">成本</a></td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+})();
+
+// ============ 4. 场景能效比 ============
+(async ()=>{
+  const d = await api('/api/dashboard/scenario');
+  const chart = mk('c-scenario');
+  chart.setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter:function(ps){
+      const i = ps[0].dataIndex, delta = d.delta_pct[i];
+      const act = delta > 5 ? '<br/><span style="color:#e64545">⚠ 建议生成节能策略</span>' : '';
+      return `<b>${d.labels[i]}</b>（${d.station_cnt[i]}站）<br/>实际 ${d.actual_eff[i]}<br/>基线 ${d.baseline_eff[i]}<br/>
+              行业 ${d.industry_ref[i]}<br/>偏差 ${delta>=0?'+':''}${delta}%${act}`;
+    }},
+    legend:{bottom:0, data:['实际能效比','场景基线','行业参考']},
+    grid:{left:55,right:20,top:26,bottom:50},
+    xAxis:{type:'category', data:d.labels},
+    yAxis:{type:'value', name:'kWh/erl'},
+    series:[
+      {name:'实际能效比', type:'bar', barWidth:'26%',
+        data:d.actual_eff.map((v,i)=>({value:v, itemStyle:{color:d.delta_pct[i]>5?'#e64545':(d.delta_pct[i]<-5?'#4da3ff':'#34a06f'), borderRadius:[4,4,0,0]}})),
+        label:{show:true, position:'top', fontSize:10}},
+      {name:'场景基线', type:'bar', barWidth:'26%',
+        data:d.baseline_eff.map(v=>({value:v, itemStyle:{color:'#f0a03c', borderRadius:[4,4,0,0]}})),
+        label:{show:true, position:'top', fontSize:10}},
+      {name:'行业参考', type:'bar', barWidth:'26%',
+        data:d.industry_ref.map(v=>({value:v, itemStyle:{color:'#999', borderRadius:[4,4,0,0]}})),
+        label:{show:true, position:'top', fontSize:10}},
+    ]
+  });
+  chart.on('click', p=>{ location.href='/records?scenario=' + encodeURIComponent(d.labels[p.dataIndex]); });
+  document.getElementById('scenario-detail').innerHTML = d.labels.map((s,i)=>{
+    const dl = d.delta_pct[i];
+    const st = dl>5 ? `<span style="color:#e64545">⚠待优化 <a href="/strategy" style="color:#e64545">去处理</a></span>`
+             : dl<-5 ? '<span style="color:#34a06f">✓优</span>' : '<span style="color:#888">·正常</span>';
+    return `<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed #eee">
+      <a href="/records?scenario=${encodeURIComponent(s)}" style="color:#1c4e8c">${s}</a>
+      <span>${d.actual_eff[i]} / 基线${d.baseline_eff[i]}（${dl>=0?'+':''}${dl}%）</span>
+      <span>${st}</span></div>`;
+  }).join('');
+})();
+
+// ============ 5. 高耗能 TOP10 ============
+(async ()=>{
+  const d = await api('/api/dashboard/rank');
+  mk('c-rank').setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'},
+      formatter:p=>`${p[0].name}<br/>累计能耗 <b>${p[0].value} kWh</b><br/><span style="color:#1c4e8c;font-size:11px">点击查看明细 / 生成策略</span>`},
+    grid:{left:10,right:70,top:10,bottom:10,containLabel:true},
+    xAxis:{type:'value', name:'kWh'},
+    yAxis:{type:'category', data:d.names, axisLabel:{fontSize:11}},
+    series:[{type:'bar', data:d.values, barWidth:'55%',
+      itemStyle:{color:'#4da3ff', borderRadius:[0,4,4,0]},
+      label:{show:true, position:'right', formatter:'{c}'},
+      emphasis:{itemStyle:{color:'#1c4e8c'}}}]
+  });
+  mk('c-rank').on('click', p=>{ location.href='/records?station=' + encodeURIComponent(p.name); });
+  const siteRows = d.names.map((name,i)=>({name,value:d.values[i]})).reverse();
+  document.getElementById('rank-tbl').innerHTML = `
+    <table class="summary-table">
+      <thead><tr><th>排名</th><th>站点</th><th>累计用电量</th><th>工程师操作</th></tr></thead>
+      <tbody>${siteRows.map((r,i)=>`<tr>
+        <td>${i+1}</td><td>${r.name}</td><td>${r.value.toLocaleString()} kWh</td>
+        <td><a href="/records?station=${encodeURIComponent(r.name)}">能耗明细</a> ·
+          <a href="/strategy?station=${encodeURIComponent(r.name)}" style="color:#e08a1e">生成华为命令</a></td>
+      </tr>`).join('')}</tbody>
+    </table>`;
+})();
+
+// ============ 6. 节能改造前后对比 ============
+(async ()=>{
+  const d = await api('/api/dashboard/saving');
+  mk('c-saving').setOption({
+    tooltip:{trigger:'axis', axisPointer:{type:'shadow'}},
+    legend:{bottom:0},
+    grid:{left:55,right:20,top:20,bottom:70},
+    xAxis:{type:'category', data:d.labels.map(x=>x.split('\n')[0]), axisLabel:{interval:0, rotate:22, fontSize:10}},
+    yAxis:{type:'value', name:'日均能耗 kWh'},
+    series:[
+      {name:'改造前', type:'bar', data:d.before, barGap:'10%', itemStyle:{color:'#c9d4e0'}},
+      {name:'改造后', type:'bar', data:d.after, itemStyle:{color:'#34a06f'}}
+    ]
+  });
+})();
+</script>
+{% include "dashboard_screen.html" %}
+{% endblock %}

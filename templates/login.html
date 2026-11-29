@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>登录 — 5G基站能耗智能决策系统</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="auth-body">
+<div class="auth-box">
+  <h2>5G基站能耗特征分析<br>与节能降耗智能决策系统</h2>
+  <div class="sub">基于Python的B/S架构能耗管理平台</div>
+  {% if msg %}<div class="auth-err">{{ msg }}</div>{% endif %}
+  <form method="post">
+    <div class="form-line"><input type="text" name="username" placeholder="用户名" required autofocus></div>
+    <div class="form-line"><input type="password" name="password" placeholder="密码" required></div>
+    <button class="btn" type="submit">登 录</button>
+  </form>
+  <div class="tip">没有账号？<a href="/register">立即注册</a></div>
+  <div class="tip" style="margin-top:8px;color:#bbb">内置管理员：su_1 / 123456，su_2 / 123456</div>
+  <div class="tip" style="margin-top:4px;color:#ccc;font-size:11px">新注册账号密码需 ≥8 位，含大小写字母和数字</div>
+</div>
+</body>
+</html>

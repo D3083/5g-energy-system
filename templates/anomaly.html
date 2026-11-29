@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% set active = 'anomaly' %}
+{% block page_title %}异常识别与能效评估{% endblock %}
+{% block breadcrumb %}<span> / 分析与决策 / 异常识别</span>{% endblock %}
+{% block quickbar %}
+<a href="/records?abnormal=1">📋 查看异常数据明细</a>
+<a href="/records">📋 全部数据管理</a>
+<a href="/strategy">💡 获取节能策略</a>
+<a href="/tracking">📈 成效跟踪</a>
+<a href="/profile">🔬 基线画像</a>
+<a href="/statistics">📉 统计对标</a>
+{% endblock %}
+{% block content %}
+<style>
+.pipe{display:flex;gap:0;overflow-x:auto;padding:6px 0 2px}
+.pipe-step{min-width:118px;flex:1;position:relative;padding:10px 8px 8px;text-align:center;
+  background:#f7f9fc;border:1px solid #e3e9f2;border-radius:8px;margin-right:22px}
+.pipe-step:last-child{margin-right:0}
+.pipe-step::after{content:'➜';position:absolute;right:-19px;top:50%;transform:translateY(-50%);color:#9bb3d1;font-size:14px}
+.pipe-step:last-child::after{content:''}
+.pipe-step.done{background:#eef8f0;border-color:#bfe3c6}
+.pipe-step.doing{background:#fff7e6;border-color:#f0cf8a;box-shadow:0 0 0 2px #fdf1d8 inset}
+.pipe-step.pending{opacity:.72}
+.pipe-step .name{font-weight:600;font-size:12.5px;color:#243b53}
+.pipe-step .metric{font-size:12px;color:#1c4e8c;margin-top:3px}
+.pipe-step .hint{font-size:11px;color:#8a94a6;margin-top:2px;line-height:1.35}
+.dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px}
+.dot.done{background:#2f9e57}.dot.doing{background:#e8a33d}.dot.pending{background:#b9c2cf}
+.cause-wrap{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.cause-tag{background:#f2f6fd;border:1px solid #d6e2f3;border-radius:14px;padding:3px 10px;font-size:12px;color:#31517a}
+</style>
+
+<div class="card">
+  <h3>异常识别流程 <span style="font-size:12px;color:#888;font-weight:normal">（软件开发流程：数据接入 → 基线 → 判定 → 分级 → 归因 → 策略 → 工单 → 跟踪 → 归档）</span>
+    <a href="/dashboard" class="cross-link" style="margin-left:8px">查看运行态势</a></h3>
+  <div class="pipe" id="pipe"></div>
+  <div style="margin-top:10px;font-size:12px;color:#666" id="pipe-extra"></div>
+  <div class="cause-wrap" id="causes"></div>
+</div>
+
+<div class="card">
+  <h3>识别阈值配置</h3>
+  <div class="form-row">
+    <label>基线偏离阈值（如0.2=超基线20%）
+      <input class="ipt" id="cfg-baseline" value="{{ cfg.baseline_threshold }}" style="width:90px"></label>
+    <label>环比激增阈值（如0.1=环比10%）
+      <input class="ipt" id="cfg-mom" value="{{ cfg.mom_threshold }}" style="width:90px"></label>
+    <label>偏低阈值（如0.15=低于基线15%）
+      <input class="ipt" id="cfg-low" value="{{ cfg.low_threshold }}" style="width:90px"></label>
+    <label>Z-Score阈值
+      <input class="ipt" id="cfg-z" value="{{ cfg.zscore_threshold }}" style="width:70px"></label>
+    <button class="btn" id="btn-run" onclick="run()">保存并运行识别</button>
+    <span id="cost" style="color:#888"></span>
+  </div>
+  <div class="msg" id="msg"></div>
+</div>
+
+<div class="card">
+  <h3>异常站点清单（含方向 / 级别 / 归因）<a href="/records?abnormal=1" class="cross-link" style="margin-left:8px">在数据管理中复核</a></h3>
+  <div class="tbl-wrap">
+  <table class="tbl" id="abn-tbl">
+    <thead><tr><th>基站</th><th>城区/片区</th><th>站型</th><th>设备</th><th>方向</th><th>级别</th>
+      <th>平均日耗</th><th>基线</th><th>偏离</th><th>环比</th><th>Z值</th><th>归因</th><th>处置</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>能效排名 <a href="/strategy" class="cross-link" style="margin-left:8px">为低效站点获取节能策略</a></h3>
+  <div class="form-row">
+    <label>排名维度 <select class="ipt" id="rank-by" onchange="loadRank()">
+      <option value="station_type">按站型</option><option value="scenario">按场景</option></select></label>
+    <span style="color:#888">能效比=用电量/话务量，数值越低能效越优（按降序排列，越靠后越优）</span>
+  </div>
+  <div class="tbl-wrap">
+  <table class="tbl" id="rank-tbl">
+    <thead><tr><th>排名</th><th>名称</th><th>站点数</th><th>平均能效比</th><th>总用电量(kWh)</th><th>平均日能耗(kWh)</th><th>跳转</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+const msg = document.getElementById('msg');
+async function run(){
+  document.getElementById('btn-run').disabled = true;
+  const d = await api('/api/anomaly/run','POST',{
+    baseline_threshold: gv('cfg-baseline'), mom_threshold: gv('cfg-mom'),
+    low_threshold: gv('cfg-low'), zscore_threshold: gv('cfg-z')});
+  document.getElementById('btn-run').disabled = false;
+  showMsg(msg, d.ok, d.msg);
+  if(d.ok){ document.getElementById('cost').textContent = `本次识别耗时 ${d.cost} 秒`; loadList(); loadPipe(); }
+}
+function gv(id){ return document.getElementById(id).value.trim(); }
+function dirTag(d){
+  const map={'偏高':'orange','持续偏高':'red','突增':'red','偏低':'blue','突降':'gray','能效恶化':'orange','统计离群':'gray'};
+  return `<span class="tag ${map[d]||''}">${d}</span>`;
+}
+function lvlTag(l){ return `<span class="tag ${l==='critical'?'red':(l==='warning'?'orange':'')}">${ {critical:'严重',warning:'警告',info:'提示'}[l] }</span>`; }
+async function loadList(){
+  const d = await api('/api/anomaly/list');
+  document.querySelector('#abn-tbl tbody').innerHTML = d.data.map(a=>`<tr>
+    <td><a href="/records?station=${encodeURIComponent(a.station_name)}" style="color:#1c4e8c">${a.station_name}</a></td>
+    <td>${a.district||'-'}${a.area?'/'+a.area:''}</td>
+    <td>${a.station_type}</td><td>${a.device_type}</td>
+    <td>${dirTag(a.direction)}</td><td>${lvlTag(a.level)}</td>
+    <td>${fmt(a.avg_daily)}</td><td>${fmt(a.baseline_avg)}</td>
+    <td>${a.deviation===null?'-':a.deviation+'%'}</td>
+    <td>${a.max_mom===null?'-':a.max_mom+'%'}</td>
+    <td>${a.zscore===null?'-':a.zscore}</td>
+    <td style="max-width:260px;font-size:12px;color:#555">${a.root_cause}</td>
+    <td><a href="/strategy?station=${encodeURIComponent(a.station_name)}" class="cross-link">生成华为命令</a></td></tr>`).join('')
+    || '<tr><td colspan="13" style="text-align:center;color:#999">暂无异常站点</td></tr>';
+}
+async function loadPipe(){
+  const d = await api('/api/anomaly/pipeline');
+  const p = d.data;
+  document.getElementById('pipe').innerHTML = p.steps.map(s=>`
+    <div class="pipe-step ${s.status}">
+      <div class="name"><span class="dot ${s.status}"></span>${s.name}</div>
+      <div class="metric">${s.metric}</div>
+      <div class="hint">${s.hint}</div>
+    </div>`).join('');
+  const t = p.thresholds;
+  document.getElementById('pipe-extra').innerHTML =
+    `判定阈值：基线偏离 ${(t.baseline*100).toFixed(0)}% ｜ 偏低 ${(t.low*100).toFixed(0)}% ｜ 环比 ${(t.mom*100).toFixed(0)}% ｜ Z-Score ${t.zscore}　` +
+    `异常合计 <b>${p.abnormal_total}</b> 项（严重 ${p.level.critical} / 警告 ${p.level.warning} / 提示 ${p.level.info}）`;
+  document.getElementById('causes').innerHTML = p.causes.map(c=>`<span class="cause-tag">${c.cause} · ${c.count}</span>`).join('');
+}
+async function loadRank(){
+  const d = await api('/api/anomaly/ranking?by='+document.getElementById('rank-by').value);
+  const dim = document.getElementById('rank-by').value;
+  document.querySelector('#rank-tbl tbody').innerHTML = d.data.map((r,i)=>{
+    const href = '/records?' + (dim==='station_type' ? 'station_type=' : 'scenario=') + encodeURIComponent(r.dim);
+    return `<tr>
+    <td>${i+1}</td><td><a href="${href}" style="color:#1c4e8c">${r.dim}</a></td><td>${r.station_count}</td>
+    <td>${fmt(r.avg_efficiency,4)}</td><td>${r.total_kwh}</td><td>${fmt(r.avg_daily)}</td>
+    <td><a href="${href}" class="cross-link">查看数据</a></td></tr>`;
+  }).join('');
+}
+loadList(); loadRank(); loadPipe();
+</script>
+{% endblock %}

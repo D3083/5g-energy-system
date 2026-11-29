@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% set active = 'import' %}
+{% block page_title %}数据入库 — Excel/CSV批量导入{% endblock %}
+{% block breadcrumb %}<span> / 数据管理 / 数据入库</span>{% endblock %}
+{% block quickbar %}
+<a href="/records">📋 查看已有数据</a>
+<a href="/dashboard">📊 数据看板</a>
+<a href="/profile">🔬 重建基线画像</a>
+<a href="/anomaly">⚠️ 运行异常识别</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <h3>上传数据文件</h3>
+  <div class="form-row">
+    <input type="file" id="file" accept=".xlsx,.xls,.csv" class="ipt">
+    <button class="btn" onclick="upload()">上传并校验</button>
+    <span style="color:#888">必填列：基站名称、统计日期、用电量、设备类型；可选列：话务量</span>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div id="summary" style="margin-top:6px;color:#555"></div>
+  <!-- 入库后联动面板 -->
+  <div id="next-panel" style="display:none;margin-top:12px;padding:14px 18px;background:#f0fff4;border:1px solid #b7e4c7;border-radius:6px">
+    <div style="font-weight:bold;color:#1c7a3b;margin-bottom:8px">✅ 入库成功！建议下一步：<span id="next-stat" style="color:#e64545;font-weight:normal;margin-left:10px"></span></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <a href="/profile" class="cross-link" style="background:#fff;border-color:#b7e4c7">🔬 重建基线画像（重标异常）</a>
+      <a href="/anomaly" class="cross-link" style="background:#fff;border-color:#ffe1a8;color:#8c6d1f;border-color:#ffe1a8">⚠️ 运行异常识别</a>
+      <a href="/dashboard" class="cross-link" style="background:#fff">📊 看板查看新数据</a>
+      <a href="/records" class="cross-link" style="background:#fff">📋 数据管理查看明细</a>
+      <a href="/statistics" class="cross-link" style="background:#fff">📉 统计对标</a>
+    </div>
+  </div>
+</div>
+
+<div class="card" id="err-card" style="display:none">
+  <h3>校验错误清单（<span id="err-count"></span> 条）</h3>
+  <div id="err-list" style="max-height:220px;overflow-y:auto;color:#c0392b;font-size:13px;line-height:1.9"></div>
+</div>
+
+<div class="card" id="preview-card" style="display:none">
+  <h3>数据预览（有效记录前50条）</h3>
+  <div class="form-row">
+    <button class="btn green" id="btn-confirm" onclick="confirmImport()">确认入库</button>
+    <span style="color:#888">确认后写入SQLite数据库，新基站自动建档</span>
+  </div>
+  <div class="tbl-wrap">
+  <table class="tbl" id="preview-tbl">
+    <thead><tr><th>行号</th><th>基站名称</th><th>统计日期</th><th>周期</th><th>用电量(kWh)</th><th>设备类型</th><th>话务量(erl)</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+let token = null;
+async function upload(){
+  const f = document.getElementById('file').files[0];
+  if(!f){ showMsg(msg, false, '请选择文件'); return; }
+  const fd = new FormData(); fd.append('file', f);
+  const res = await fetch('/api/import/upload', {method:'POST', body:fd});
+  const d = await res.json();
+  if(!d.ok){ showMsg(msg, false, d.msg); return; }
+  token = d.token;
+  showMsg(msg, true, `校验完成，耗时${d.cost}s：共${d.total}行，有效${d.valid_count}行，错误${d.errors.length}条`);
+  document.getElementById('summary').textContent =
+    `有效记录 ${d.valid_count} 行 / 共 ${d.total} 行，校验耗时 ${d.cost} 秒`;
+  const ec = document.getElementById('err-card');
+  if(d.errors.length){
+    ec.style.display='block';
+    document.getElementById('err-count').textContent = d.errors.length;
+    document.getElementById('err-list').innerHTML = d.errors.map(e=>`<div>· ${e}</div>`).join('');
+  } else ec.style.display='none';
+  const pc = document.getElementById('preview-card');
+  pc.style.display='block';
+  document.querySelector('#preview-tbl tbody').innerHTML = d.preview.map(r=>`<tr>
+    <td>${r.row}</td><td>${r.station_name}</td><td>${r.stat_date}</td>
+    <td>${r.period==='month'?'月':'日'}</td><td>${r.electricity}</td>
+    <td>${r.device_type}</td><td>${r.traffic??'-'}</td></tr>`).join('');
+}
+async function confirmImport(){
+  if(!token) return;
+  document.getElementById('btn-confirm').disabled = true;
+  const d = await api('/api/import/confirm','POST',{token});
+  document.getElementById('btn-confirm').disabled = false;
+  showMsg(msg, d.ok, d.ok ? `入库成功：${d.inserted}条，耗时${d.cost}s` : d.msg);
+  if(d.ok){
+    token=null; document.getElementById('preview-card').style.display='none';
+    const np = document.getElementById('next-panel');
+    document.getElementById('next-stat').textContent = d.new_alerts
+      ? `⚠ 发现 ${d.new_alerts} 条新异常，已同步生成告警 →` : '';
+    document.getElementById('next-panel').style.display='block';
+  }
+}
+const msg = document.getElementById('msg');
+</script>
+{% endblock %}

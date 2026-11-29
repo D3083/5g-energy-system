@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>注册 — 5G基站能耗智能决策系统</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="auth-body">
+<div class="auth-box">
+  <h2>用户注册</h2>
+  <div class="sub">注册普通用户账号（管理员账号由系统分配）</div>
+  {% if msg %}<div class="auth-err">{{ msg }}</div>{% endif %}
+  <form method="post">
+    <div class="form-line"><input type="text" name="username" placeholder="用户名（唯一）" required autofocus></div>
+    <div class="form-line"><input type="password" name="password" placeholder="密码（≥8位，含大小写字母+数字）" required></div>
+    <div class="form-line"><input type="password" name="password2" placeholder="确认密码" required></div>
+    <div class="form-line"><input type="text" name="duty" placeholder="职务（如：运维工程师 / 数据管理员）"></div>
+    <button class="btn" type="submit">注 册</button>
+  </form>
+  <div class="tip">已有账号？<a href="/login">返回登录</a></div>
+</div>
+</body>
+</html>
