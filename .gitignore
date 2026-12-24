@@ -1,0 +1,9 @@
+# 运行产物与本地数据（不入库）
+data/
+down_data/
+logs/
+*.pyc
+__pycache__/
+.idea/
+.vscode/
+*.log
