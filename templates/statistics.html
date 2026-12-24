@@ -9,6 +9,35 @@
 <a href="/reports">📑 导出报表</a>
 {% endblock %}
 {% block content %}
+<div class="card">
+  <h3>组合筛选与排序</h3>
+  <div class="form-row">
+    <label>站型 <select class="ipt" id="f-type"><option value="">全部</option>
+      <option>宏站</option><option>室分</option><option>分布式皮基站</option></select></label>
+    <label>设备 <select class="ipt" id="f-device"><option value="">全部</option>
+      <option>基带单元</option><option>射频单元</option><option>配套设备</option></select></label>
+    <label>场景 <select class="ipt" id="f-scenario"><option value="">全部</option>
+      <option>商圈</option><option>高校</option><option>交通枢纽</option><option>住宅区</option>
+      <option>工业园区</option><option>旅游景区</option></select></label>
+    <label>月份 <input type="month" class="ipt" id="f-month"></label>
+    <label>开始日期 <input type="date" class="ipt" id="f-from"></label>
+    <label>结束日期 <input type="date" class="ipt" id="f-to"></label>
+  </div>
+  <div class="form-row">
+    <label>分布排序 <select class="ipt" id="dist-sort" onchange="loadDist()">
+      <option value="total_kwh">用电量</option><option value="cnt">记录数</option>
+      <option value="avg_daily">平均日能耗</option><option value="label">分组名称</option></select></label>
+    <label>对标排序 <select class="ipt" id="bench-sort" onchange="loadBench()">
+      <option value="total_kwh">总用电量</option><option value="avg_daily">平均日能耗</option>
+      <option value="avg_efficiency">平均能效比</option><option value="abnormal_ratio">异常占比</option>
+      <option value="dim">分组名称</option></select></label>
+    <label>方向 <select class="ipt" id="sort-order" onchange="loadDist();loadBench()">
+      <option value="desc">降序</option><option value="asc">升序</option></select></label>
+    <button class="btn" onclick="loadAllStats()">应用筛选</button>
+    <button class="btn gray" onclick="resetStatsFilters()">重置</button>
+    <span id="stats-result-hint" style="color:#667085;font-size:12px"></span>
+  </div>
+</div>
 <div class="chart-row">
   <div class="card">
     <h3>能耗分布统计</h3>
@@ -50,9 +79,30 @@
 {% block script %}
 <script>
 let distChart, trendChart;
+
+function statsParams(){
+  const p = new URLSearchParams();
+  const fields = {station_type:'f-type', device_type:'f-device', scenario:'f-scenario',
+                  month:'f-month', date_from:'f-from', date_to:'f-to'};
+  for(const key in fields){
+    const value = document.getElementById(fields[key]).value.trim();
+    if(value) p.set(key, value);
+  }
+  p.set('order', document.getElementById('sort-order').value);
+  return p;
+}
+function loadAllStats(){ loadDist(); loadTrend(); loadBench(); }
+function resetStatsFilters(){
+  ['f-type','f-device','f-scenario','f-month','f-from','f-to'].forEach(id => document.getElementById(id).value='');
+  document.getElementById('sort-order').value = 'desc';
+  loadAllStats();
+}
 async function loadDist(){
   const dim = document.getElementById('dim').value;
-  const d = await api('/api/stats/distribution?dim='+dim);
+  const p = statsParams();
+  p.set('dim', dim);
+  p.set('sort', document.getElementById('dist-sort').value);
+  const d = await api('/api/stats/distribution?'+p.toString());
   // 提示当前维度可以跳去哪
   const dimMap = {
     station_type: '点击站型数据 → 去数据管理看该站型全部记录',
@@ -82,7 +132,9 @@ async function loadDist(){
   });
 }
 async function loadTrend(){
-  const d = await api('/api/stats/trend?gran='+document.getElementById('gran').value);
+  const p = statsParams();
+  p.set('gran', document.getElementById('gran').value);
+  const d = await api('/api/stats/trend?'+p.toString());
   trendChart = trendChart || echarts.init(document.getElementById('chart-trend'));
   trendChart.setOption({
     tooltip:{trigger:'axis'}, grid:{left:70,right:60,bottom:40},
@@ -95,7 +147,9 @@ async function loadTrend(){
   }, true);
 }
 async function loadBench(){
-  const d = await api('/api/stats/benchmark');
+  const p = statsParams();
+  p.set('sort', document.getElementById('bench-sort').value);
+  const d = await api('/api/stats/benchmark?'+p.toString());
   const fill = (id, rows, urlKey) => {
     document.querySelector(id+' tbody').innerHTML = rows.map(r=>{
       const rHref = '/records?' + urlKey + '=' + encodeURIComponent(r.dim);
@@ -115,8 +169,10 @@ async function loadBench(){
   };
   fill('#bench-type', d.data.station_type, 'station_type');
   fill('#bench-scenario', d.data.scenario, 'scenario');
+  document.getElementById('stats-result-hint').textContent =
+    `当前筛选下：站型 ${d.data.station_type.length} 组，场景 ${d.data.scenario.length} 组`;
 }
 window.addEventListener('resize', ()=>{ distChart&&distChart.resize(); trendChart&&trendChart.resize(); });
-loadDist(); loadTrend(); loadBench();
+loadAllStats();
 </script>
 {% endblock %}

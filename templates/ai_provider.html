@@ -1,0 +1,196 @@
+{% extends 'base.html' %}
+{% block title %}大模型接入{% endblock %}
+{% block page_title %}🤖 大模型 API 接入{% endblock %}
+{% block breadcrumb %} / 系统管理 / 大模型接入{% endblock %}
+{% block quickbar %}
+<a href="/assistant">🧑‍💻 API 调试与密钥</a>
+<a href="/admin/api">🛠️ API 接口管理</a>
+<a href="/api/docs" target="_blank">📘 接口文档</a>
+<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">🔑 DeepSeek 控制台</a>
+{% endblock %}
+{% block content %}
+<style>
+.agrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.agrid div{background:#f7f9fc;border-radius:6px;padding:10px 12px}
+.agrid span{font-size:12px;color:#888}
+.agrid b{display:block;font-size:16px;color:#1c4e8c;margin-top:3px;word-break:break-all}
+.pill{padding:2px 10px;border-radius:10px;font-size:12px;font-weight:bold}
+.pill.on{background:#e6f6ec;color:#2e9e5b}
+.pill.off{background:#fdeaea;color:#c0392b}
+.pill.idle{background:#eef2f7;color:#667085}
+.mono{font-family:Consolas,Monaco,monospace;font-size:12px}
+.hint{font-size:12px;color:#888;line-height:1.9;margin-top:8px}
+.hint a{color:#1c4e8c}
+.hint b{color:#c0392b;font-weight:normal}
+.card-title{font-size:14px;font-weight:bold;color:#1f3a5f;margin-bottom:12px}
+.form-line label{display:block;font-size:12px;color:#555;margin-bottom:5px}
+.form-line input,.form-line select{width:100%;box-sizing:border-box;padding:7px 10px;
+  border:1px solid #d4d9e0;border-radius:4px;font-size:13px;outline:none}
+.form-line input:focus,.form-line select:focus{border-color:#4da3ff}
+#cfg-msg{display:none}
+</style>
+
+<div class="card">
+  <div class="card-title">接入概览
+    <span style="font-weight:normal;font-size:12px;color:#888;margin-left:8px">
+      配置后全局「AI 小助手」的问答将调用该大模型；未启用或调用失败时自动回退内置业务指南
+    </span>
+  </div>
+  <div class="agrid">
+    <div><span>接入状态</span><b id="s-state">
+      {% if settings.enabled and masked %}<span class="pill on">已接入</span>
+      {% elif masked %}<span class="pill idle">已保存·未启用</span>
+      {% else %}<span class="pill off">未配置</span>{% endif %}</b></div>
+    <div><span>服务商</span><b id="s-provider">{{ presets[settings.provider].label if settings.provider in presets else settings.provider }}</b></div>
+    <div><span>模型</span><b id="s-model">{{ settings.model }}</b></div>
+    <div><span>API Key</span><b id="s-key" class="mono">{{ masked or '未填写' }}</b></div>
+    <div><span>累计成功 / 失败</span><b id="s-count">{{ settings.call_count }} / {{ settings.fail_count }}</b></div>
+    <div><span>最近调用</span><b id="s-last" style="font-size:13px">{{ settings.last_call_at or '—' }}</b></div>
+    <div><span>最近测试</span><b id="s-test" style="font-size:13px">
+      {% if settings.last_test_at %}{{ settings.last_test_at }} {{ '成功' if settings.last_test_ok else '失败' }}{% else %}未测试{% endif %}</b></div>
+  </div>
+  {% if settings.last_error %}
+  <div class="hint">最近一次失败原因：<b>{{ settings.last_error }}</b></div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-title">接入密钥
+    <span style="font-weight:normal;font-size:12px;color:#888;margin-left:8px">
+      密钥仅在保存时写入本地数据库，列表只显示脱敏结果
+    </span>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th>名称</th><th>服务商</th><th>密钥</th><th>模型</th>
+        <th>状态</th><th>更新人</th><th>更新时间</th><th>操作</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>{{ settings.provider }}-{{ settings.model }}</td>
+          <td>{{ presets[settings.provider].label if settings.provider in presets else settings.provider }}</td>
+          <td class="mono">{{ masked or '—' }}</td>
+          <td>{{ settings.model }}</td>
+          <td>
+            {% if settings.enabled and masked %}<span class="pill on">启用</span>
+            {% elif masked %}<span class="pill idle">待启用</span>
+            {% else %}<span class="pill off">未配置</span>{% endif %}
+          </td>
+          <td>{{ settings.updated_by or '—' }}</td>
+          <td>{{ settings.updated_at or '—' }}</td>
+          <td><button class="btn sm green" onclick="testConn()">测试连接</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-title">接入配置</div>
+  <div class="msg" id="cfg-msg"></div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px">
+    <div class="form-line"><label>服务商</label>
+      <select id="p-provider" onchange="applyPreset()">
+        {% for key, item in presets.items() %}
+        <option value="{{ key }}" {% if settings.provider == key %}selected{% endif %}>{{ item.label }}</option>
+        {% endfor %}
+      </select></div>
+    <div class="form-line"><label>服务地址（Base URL）</label>
+      <input id="p-base" value="{{ settings.base_url }}" placeholder="https://api.deepseek.com"></div>
+    <div class="form-line"><label>API Key</label>
+      <input id="p-key" type="password" autocomplete="new-password"
+             placeholder="{{ '已保存 ' + masked + '，留空则不修改' if masked else '粘贴 sk- 开头的 API Key' }}"></div>
+    <div class="form-line"><label>模型名称</label>
+      <input id="p-model" list="model-list" value="{{ settings.model }}" placeholder="deepseek-chat">
+      <datalist id="model-list">
+        {% for m in presets['deepseek'].models %}<option value="{{ m }}">{% endfor %}
+      </datalist></div>
+    <div class="form-line"><label>温度（0~2，越低越稳定）</label>
+      <input id="p-temp" type="number" step="0.1" min="0" max="2" value="{{ settings.temperature }}"></div>
+    <div class="form-line"><label>最大回复长度（tokens）</label>
+      <input id="p-tokens" type="number" min="64" max="4096" value="{{ settings.max_tokens }}"></div>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
+    <label style="font-size:13px;display:flex;align-items:center;gap:6px">
+      <input id="p-enabled" type="checkbox" checked style="width:auto">
+      启用大模型回答 AI 小助手提问（取消勾选可临时关闭）
+    </label>
+    <button class="btn" onclick="saveCfg()">保存配置</button>
+    <button class="btn green" onclick="testConn()" id="btn-test">测试连接</button>
+    <button class="btn red" onclick="clearKey()" id="btn-clear">清除密钥</button>
+  </div>
+  <div class="hint">
+    获取方式：打开 <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a>
+    →「创建 API key」→ 复制 <span class="mono">sk-</span> 开头的密钥粘贴到上方保存。
+    密钥只在本地数据库明文保存用于调用，请勿把本系统页面暴露到公网；腾讯云、阿里云百炼等 OpenAI 兼容服务可选「自定义」并填写对应 Base URL 与模型名。
+  </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+const PRESETS = {{ presets|tojson }};
+
+function showCfgMsg(ok, text){
+  const el = document.getElementById('cfg-msg');
+  el.className = 'msg ' + (ok ? 'ok' : 'err');
+  el.style.display = 'block';
+  el.textContent = text;
+  if(ok) setTimeout(() => { el.style.display = 'none'; }, 5000);
+}
+
+function applyPreset(){
+  const p = PRESETS[document.getElementById('p-provider').value];
+  if(!p) return;
+  if(p.base_url) document.getElementById('p-base').value = p.base_url;
+  if(p.models && p.models.length) document.getElementById('p-model').value = p.models[0];
+}
+
+async function saveCfg(){
+  const body = {
+    provider: document.getElementById('p-provider').value,
+    base_url: document.getElementById('p-base').value.trim(),
+    api_key: document.getElementById('p-key').value.trim(),
+    model: document.getElementById('p-model').value.trim(),
+    temperature: document.getElementById('p-temp').value,
+    max_tokens: document.getElementById('p-tokens').value,
+    enabled: document.getElementById('p-enabled').checked
+  };
+  const d = await api('/admin/ai/config', 'POST', body);
+  showCfgMsg(d.ok, d.msg || '已保存');
+  if(d.ok){
+    document.getElementById('p-key').value = '';
+    document.getElementById('p-key').placeholder = '已保存 ' + d.masked + '，留空则不修改';
+    document.getElementById('s-key').textContent = d.masked || '未填写';
+    document.getElementById('s-model').textContent = body.model;
+    document.getElementById('s-provider').textContent = PRESETS[body.provider].label;
+    const pill = d.active ? '<span class="pill on">已接入</span>'
+                          : (d.masked ? '<span class="pill idle">已保存·未启用</span>' : '<span class="pill off">未配置</span>');
+    document.getElementById('s-state').innerHTML = pill;
+    setTimeout(() => location.reload(), 900);
+  }
+}
+
+async function testConn(){
+  const btn = document.getElementById('btn-test');
+  btn.disabled = true;
+  btn.textContent = '测试中…';
+  const d = await api('/admin/ai/test', 'POST', {});
+  btn.disabled = false;
+  btn.textContent = '测试连接';
+  showCfgMsg(d.ok, d.ok ? `${d.msg}，模型回复：${d.data.reply}` : ('测试失败：' + d.msg));
+  if(d.ok) setTimeout(() => location.reload(), 1600);
+}
+
+async function clearKey(){
+  if(!confirm('清除后 AI 小助手将回退到内置业务指南，确定清除已保存的密钥？')) return;
+  const d = await api('/admin/ai/config', 'POST', {provider: document.getElementById('p-provider').value,
+    base_url: document.getElementById('p-base').value.trim(),
+    model: document.getElementById('p-model').value.trim(),
+    temperature: document.getElementById('p-temp').value,
+    max_tokens: document.getElementById('p-tokens').value,
+    clear_key: true, enabled: false});
+  showCfgMsg(d.ok, d.msg || '已清除');
+  if(d.ok) setTimeout(() => location.reload(), 900);
+}
+</script>
+{% endblock %}

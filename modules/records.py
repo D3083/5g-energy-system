@@ -26,6 +26,9 @@ def build_where(args):
     if args.get('district'):
         cond.append('r.station_name IN (SELECT station_name FROM station_meta WHERE district=?)')
         params.append(args['district'])
+    if args.get('month'):
+        cond.append("substr(r.stat_date,1,7)=?")
+        params.append(args['month'])
     if args.get('date_from'):
         cond.append('r.stat_date>=?')
         params.append(args['date_from'])
@@ -65,6 +68,11 @@ def api_list():
         WHERE {where} ORDER BY r.stat_date DESC, r.station_name
         LIMIT ? OFFSET ?''', params + [size, (page_no - 1) * size]).fetchall()]
     conn.close()
+    filters = {k: v for k, v in request.args.items()
+               if k in ('station', 'station_type', 'scenario', 'device_type', 'district',
+                        'month', 'date_from', 'date_to', 'abnormal', 'reviewed') and v}
+    log_op(session['username'], session['role'], '数据管理', '查询',
+           f'条件{filters or "全部"}，第{page_no}页，命中{total}条')
     return jsonify({'ok': True, 'total': total, 'page': page_no, 'size': size, 'data': rows})
 
 

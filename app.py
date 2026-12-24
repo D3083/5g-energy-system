@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """基于Python的5G基站能耗特征分析与节能降耗智能决策系统 — Flask入口"""
-# org1
+#
 import numpy as np
 from flask import Flask
 from flask.json.provider import DefaultJSONProvider
@@ -57,12 +57,13 @@ def create_app():
     from modules.api_v1 import bp as api_bp, docs_bp as api_docs_bp
     from modules.api_assistant import bp as assistant_bp
     from modules.api_console import bp as console_bp
+    from modules.ai_provider import bp as ai_provider_bp
     from modules.api_registry import sync_endpoints
 
     for b in (auth_bp, import_bp, records_bp, profile_bp, anomaly_bp,
               strategy_bp, tracking_bp, stats_bp, dash_bp, reports_bp, alerts_bp,
               timeline_bp, cost_bp, api_bp, api_docs_bp,
-              assistant_bp, console_bp):
+              assistant_bp, console_bp, ai_provider_bp):
         app.register_blueprint(b)
 
     sync_endpoints()  # 接口注册表播种（新增接口自动补登记，保留管理员改动）

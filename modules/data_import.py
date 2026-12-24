@@ -223,27 +223,39 @@ def confirm():
     valid, errors, _ = validate_df(df)
 
     conn = get_db(ENERGY_DB)
-    inserted = 0
-    new_stations = set()
     try:
+        # 预加载站点和基线，避免每一行都重新打开数据库或逐站查询。
+        station_names = {r['name'] for r in conn.execute('SELECT name FROM stations')}
+        baseline_by_station = {
+            (r['station_name'], r['device_type']): r['avg_daily']
+            for r in conn.execute('''SELECT s.name AS station_name, b.device_type, b.avg_daily
+                FROM baselines b JOIN stations s
+                ON s.station_type=b.station_type AND s.scenario=b.scenario''')
+            if r['avg_daily']
+        }
+        threshold = get_config_float('baseline_threshold', 0.2)
+
+        # 未登记基站沿用原有默认档案规则，集中批量建档。
+        new_station_names = {v['station_name'] for v in valid} - station_names
+        if new_station_names:
+            conn.executemany('INSERT OR IGNORE INTO stations(name,station_type,scenario) VALUES(?,?,?)',
+                             [(name, '宏站', '商圈') for name in sorted(new_station_names)])
+
+        rows = []
         for v in valid:
             daily, eff = compute_derived(v['electricity'], v['period'], v['traffic'])
-            abn = mark_abnormal(v['station_name'], v['device_type'], daily)
-            cur = conn.execute('''INSERT OR IGNORE INTO energy_records
-                (station_name,stat_date,period,electricity,device_type,traffic,
-                 daily_energy,efficiency,is_abnormal,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,datetime('now','localtime'))''',
-                         (v['station_name'], v['stat_date'], v['period'], v['electricity'],
-                          v['device_type'], v['traffic'], daily, eff, abn))
-            inserted += cur.rowcount
-            # 未登记的基站自动建档（默认站型/场景，可在数据管理中修正）
-            if v['station_name'] not in new_stations:
-                exists = conn.execute('SELECT 1 FROM stations WHERE name=?',
-                                      (v['station_name'],)).fetchone()
-                if not exists:
-                    conn.execute('INSERT OR IGNORE INTO stations(name,station_type,scenario) '
-                                 "VALUES(?,?,?)", (v['station_name'], '宏站', '商圈'))
-                    new_stations.add(v['station_name'])
+            baseline = baseline_by_station.get((v['station_name'], v['device_type']))
+            abn = 1 if baseline and daily > baseline * (1 + threshold) else 0
+            rows.append((v['station_name'], v['stat_date'], v['period'], v['electricity'],
+                         v['device_type'], v['traffic'], daily, eff, abn))
+
+        # 唯一约束仍由数据库保证；total_changes 只统计真正新增的记录。
+        before_changes = conn.total_changes
+        conn.executemany('''INSERT OR IGNORE INTO energy_records
+            (station_name,stat_date,period,electricity,device_type,traffic,
+             daily_energy,efficiency,is_abnormal,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,datetime('now','localtime'))''', rows)
+        inserted = conn.total_changes - before_changes
         conn.commit()
     finally:
         conn.close()

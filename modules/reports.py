@@ -1,13 +1,16 @@
 # -*- coding: utf-8 -*-
 """报表导出与操作日志 — 6类报表导出Excel/PDF，日志查询"""
+import json
 import os
+import subprocess
+import sys
 from datetime import datetime
 
 from flask import Blueprint, jsonify, render_template, request, send_file, session
 
 from database import (DOWN_DIR, ENERGY_DB, get_config, get_db, log_op,
                       set_config)
-from modules.auth import login_required
+from modules.auth import admin_required, login_required
 
 bp = Blueprint('reports', __name__)
 
@@ -177,6 +180,32 @@ def export():
     log_op(session['username'], session['role'], '报表导出', '导出报表',
            f'{rtype}（{fmt}），{len(rows)}行 → {fname}')
     return send_file(path, as_attachment=True, download_name=fname)
+
+
+@bp.route('/api/acceptance', methods=['POST'])
+@login_required
+@admin_required
+def acceptance():
+    """在独立子进程中运行隔离验收，未达标也返回完整报告。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        proc = subprocess.run(
+            [sys.executable, os.path.join(root, 'acceptance.py'), '--json'],
+            cwd=root, capture_output=True, text=True, encoding='utf-8', timeout=180)
+    except subprocess.TimeoutExpired:
+        return jsonify({'ok': False, 'msg': '验收超过180秒，请使用命令行检查具体环节'}), 504
+
+    try:
+        report = json.loads(proc.stdout.strip())
+    except (json.JSONDecodeError, TypeError):
+        return jsonify({'ok': False, 'msg': '验收输出解析失败',
+                        'detail': (proc.stderr or proc.stdout or '')[-800:]}), 500
+    if report.get('error'):
+        return jsonify({'ok': False, 'msg': '验收执行失败：' + report['error']}), 500
+
+    log_op(session['username'], session['role'], '系统验收', '运行隔离验收',
+           f"通过{report.get('passed_count', 0)}/{report.get('total_count', 0)}项")
+    return jsonify({'ok': True, 'data': report})
 
 
 @bp.route('/api/logs')

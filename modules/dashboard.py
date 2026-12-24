@@ -88,9 +88,10 @@ def overview():
          'status': '重大保障 / 停电 / 投诉全记录',
          'next': '查看未来 30 天保障任务', 'next_link': '/timeline'},
         {'key': 'cost', 'name': '成本核算', 'icon': '💼', 'link': '/cost',
-         'metric': (f'单GB ¥{snap["cost_per_gb"]}' if snap and snap['cost_per_gb'] else '待生成快照'),
+         'metric': (f'近30天运营成本 ¥{snap["total_cost"]:,.2f}'
+                    if snap and snap['total_cost'] is not None else '待生成快照'),
          'closed': bool(snap),
-         'status': '企业成本 + 社会成本双口径',
+         'status': '企业运营成本估算（不含社会成本）',
          'next': '生成成本快照并对比节能收益', 'next_link': '/cost'},
         {'key': 'tracking', 'name': '成效跟踪', 'icon': '📈', 'link': '/tracking',
          'metric': f'{trk_done}/{trk} 已评估', 'closed': trk_done > 0,
@@ -112,8 +113,9 @@ def overview():
             'saving_kwh': round(saving_kwh, 1), 'carbon': round(carbon, 1),
             'potential_kwh': potential_kwh, 'potential_money': potential_money,
             'cost_per_gb': snap['cost_per_gb'] if snap else None,
-            'social_cost': snap['social_cost'] if snap else None,
-            'comprehensive_cost': snap['comprehensive_cost'] if snap else None,
+            'operating_cost': snap['total_cost'] if snap else None,
+            'total_gb': snap['total_gb'] if snap else None,
+            'cost_snapshot_date': snap['snapshot_date'] if snap else None,
         }
     }})
 

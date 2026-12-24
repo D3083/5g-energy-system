@@ -40,9 +40,10 @@
     <a class="nav-item {% if active=='timeline' %}active{% endif %}" href="/timeline">📅 运维时间线</a>
     <a class="nav-item {% if active=='cost' %}active{% endif %}" href="/cost">💼 成本收益核算</a>
     <a class="nav-item {% if active=='reports' %}active{% endif %}" href="/reports">📑 报表与日志</a>
-    <a class="nav-item {% if active=='api_assistant' %}active{% endif %}" href="/assistant">🧑‍💻 API 小助手</a>
+    <a class="nav-item {% if active=='api_assistant' %}active{% endif %}" href="/assistant">🧑‍💻 API 调试与密钥</a>
     {% if session.get('role')=='admin' %}
     <a class="nav-item {% if active=='api_admin' %}active{% endif %}" href="/admin/api">🛠️ API 接口管理</a>
+    <a class="nav-item {% if active=='ai_provider' %}active{% endif %}" href="/admin/ai">🤖 大模型接入</a>
     {% endif %}
     <a class="nav-item {% if active=='api' %}active{% endif %}" href="/api/docs">📘 接口文档</a>
     {% if session.get('role')=='admin' %}
@@ -91,6 +92,39 @@
     </div>
   </div>
 </div>
+
+<!-- 全局 AI 小助手：窗口内直接对话，支持多轮上下文 -->
+<button type="button" class="assistant-fab" id="assistant-fab"
+        aria-controls="assistant-panel" aria-expanded="false">AI 小助手</button>
+<section class="assistant-panel" id="assistant-panel" aria-label="AI 小助手" hidden>
+  <div class="assistant-head">
+    <div><strong>AI 小助手</strong><span>能耗业务问答 · 小窗口内直接对话</span></div>
+    <button type="button" class="assistant-close" data-assistant-close aria-label="关闭小助手">×</button>
+  </div>
+  <div class="assistant-tabs" role="tablist" aria-label="小助手功能">
+    <button type="button" class="active" data-assistant-tab="ask" role="tab" aria-selected="true">对话</button>
+    <button type="button" data-assistant-tab="workflows" role="tab" aria-selected="false">工作流程</button>
+    <button type="button" data-assistant-tab="requirements" role="tab" aria-selected="false">任务对照</button>
+  </div>
+  <div class="assistant-body">
+    <div class="assistant-view" id="assistant-view-ask">
+      <div class="assistant-welcome">直接提问即可，支持连续追问；答案显示在下方，不需要跳转页面。</div>
+      <div class="assistant-quick" id="assistant-quick"></div>
+      <div class="assistant-log" id="assistant-log"></div>
+      <form class="assistant-form" id="assistant-form">
+        <input id="assistant-input" maxlength="1000" autocomplete="off"
+               aria-label="向小助手提问" placeholder="例如：本月哪些站点能耗偏高？">
+        <button type="submit" class="btn sm" id="assistant-send">发送</button>
+      </form>
+    </div>
+    <div class="assistant-view" id="assistant-view-workflows" hidden>正在加载工作流程…</div>
+    <div class="assistant-view" id="assistant-view-requirements" hidden>正在加载任务对照…</div>
+  </div>
+  <div class="assistant-foot">
+    <button type="button" class="assistant-clear" id="assistant-clear">清空对话</button>
+    <span>模型由管理员在「大模型接入」中配置</span>
+  </div>
+</section>
 
 <!-- 修改密码弹窗 -->
 <div class="modal-mask" id="pwd-modal">

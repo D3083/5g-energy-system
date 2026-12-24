@@ -26,7 +26,8 @@
     <span id="cfg-msg" style="margin-left:auto"></span>
   </div>
   <div class="form-row" style="flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #e5eaf1">
-    <b style="color:#1c4e8c;font-size:13px">社会成本与民生参数</b>
+    <b style="color:#1c4e8c;font-size:13px">社会成本研究估算参数（不计入企业运营成本）</b>
+    <span style="font-size:12px;color:#888">以下停电、投诉、碳价等假设仅用于研究估算，不代表企业实际现金支出。</span>
     <label>碳价 (元/吨) <input class="ipt" id="c-carbonp" value="{{ cfg.carbon_price }}" style="width:90px"></label>
     <label>绿电占比 <input class="ipt" id="c-renew" value="{{ cfg.renewable_ratio }}" style="width:80px"></label>
     <label>单站年停电 (小时) <input class="ipt" id="c-outage" value="{{ cfg.outage_hours_year }}" style="width:90px"></label>
@@ -42,7 +43,7 @@
 <div class="card">
   <h3>运营成本分析
     <span style="font-size:12px;color:#888;font-weight:normal">
-      （广西分时电价 + 需量电费 + 力调电费 + 运维人工 + 场地租费 → 单站成本 / 单GB成本）</span></h3>
+      运营成本=电费+需量电费+力调电费+运维人工+场地租费；单位流量运营成本=统计期运营成本÷统计期流量（元/GB）</span></h3>
   <div class="form-row" style="flex-wrap:wrap">
     <label>统计周期
       <select class="ipt" id="op-days" onchange="loadOperating()">
@@ -56,13 +57,20 @@
     <span id="op-msg" style="font-size:12px;margin-left:8px"></span>
   </div>
   <div id="op-kpi" style="display:flex;gap:12px;margin:10px 0;flex-wrap:wrap"></div>
+  <details style="margin:10px 0 16px;padding:10px 12px;background:#faf7fc;border:1px solid #e8e0ef;border-radius:6px">
+    <summary style="cursor:pointer;color:#6b4c85">社会成本研究估算（不计入企业运营成本）</summary>
+    <p style="margin:10px 0;color:#777;font-size:12px;line-height:1.8">
+      停电损失、投诉成本、碳社会成本、重大活动保障和 SLA 违约金均依赖假设参数。
+      “综合成本”仅为运营成本加研究估算，用于课题分析，不代表企业实际现金支出。</p>
+    <div id="social-kpi" style="display:flex;gap:12px;flex-wrap:wrap"></div>
+  </details>
   <div class="chart-row">
     <div class="card" style="flex:1;border:1px solid #eef0f3;box-shadow:none">
       <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">分项成本构成</h4>
       <div id="chart-op-cost" class="chart" style="height:280px"></div>
     </div>
     <div class="card" style="flex:1;border:1px solid #eef0f3;box-shadow:none">
-      <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">分组单GB成本（元/GB）</h4>
+      <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">分组单位流量运营成本（元/GB）</h4>
       <div class="chart" id="chart-op-gb" style="height:280px"></div>
     </div>
   </div>
@@ -70,8 +78,7 @@
   <table class="tbl" id="op-tbl">
     <thead><tr><th>基站</th><th>站型</th><th>场景</th><th>城区</th><th>用电量(kWh)</th>
       <th>电费(元)</th><th>需量(元)</th><th>力调(元)</th><th>运维(元)</th><th>租费(元)</th>
-      <th>总成本(元)</th><th>社会成本(元)</th><th>综合成本(元)</th><th>流量(GB)</th>
-      <th>单GB成本</th><th>综合单GB</th><th>节电收益(元)</th></tr></thead>
+      <th>运营成本(元)</th><th>统计期流量(GB)</th><th>单位流量运营成本(元/GB)</th><th>节电收益(元)</th></tr></thead>
     <tbody></tbody>
   </table>
   </div>
@@ -79,9 +86,8 @@
     <h4 style="margin:0 0 8px;font-size:14px;color:#1c4e8c">历史成本快照（自动留存）</h4>
     <div class="tbl-wrap">
     <table class="tbl" id="snap-tbl">
-      <thead><tr><th>日期</th><th>基站数</th><th>总用电(kWh)</th><th>总成本(元)</th>
-        <th>单GB成本</th><th>社会成本(元)</th><th>综合成本(元)</th>
-        <th>节电量(kWh)</th><th>节电收益(元)</th><th>碳减排(kg)</th></tr></thead>
+      <thead><tr><th>快照日期</th><th>基站数</th><th>近30天用电(kWh)</th><th>近30天运营成本(元)</th>
+        <th>单位流量运营成本(元/GB)</th><th>节电量(kWh)</th><th>节电收益(元)</th><th>碳减排(kg)</th></tr></thead>
       <tbody></tbody>
     </table>
     </div>
@@ -238,14 +244,15 @@ async function loadOperating(){
     ${okpi('电费', '¥ '+s.energy_cost.toLocaleString())}
     ${okpi('需量+力调', '¥ '+(s.demand_cost+s.pf_cost).toLocaleString())}
     ${okpi('运维+租费', '¥ '+(s.om_cost+s.rent_cost).toLocaleString())}
-    ${okpi('单GB成本', s.cost_per_gb!=null?('¥ '+s.cost_per_gb):'—', '#4da3ff')}
+    ${okpi('单位流量运营成本', s.cost_per_gb!=null?('¥ '+s.cost_per_gb):'—', '#4da3ff', '元/GB · 近 '+s.days+' 天运营成本÷统计期流量')}
     ${okpi('加权电价', '¥ '+s.blended_price+'/kWh')}
-    ${okpi('节电收益', '¥ '+s.saving_amount.toLocaleString(), '#34a06f')}
-    ${okpi('碳减排', s.carbon_saved.toLocaleString()+' kg', '#34a06f')}
-    ${okpi('影响用户', (s.affected_users||0).toLocaleString()+' 户', '#7c5cd6')}
-    ${okpi('社会成本', '¥ '+(s.social_cost||0).toLocaleString(), '#e07a9a', '占综合成本 '+(s.social_ratio||0)+'%')}
-    ${okpi('综合成本', '¥ '+(s.comprehensive_cost||0).toLocaleString(), '#c0392b', '企业+社会')}
-    ${okpi('综合单GB成本', s.comprehensive_cost_per_gb!=null?('¥ '+s.comprehensive_cost_per_gb):'—', '#c0392b')}`;
+    ${okpi('节电收益', '¥ '+s.saving_amount.toLocaleString(), '#34a06f', '累计已评估改造')}
+    ${okpi('碳减排', s.carbon_saved.toLocaleString()+' kg', '#34a06f', '累计已评估改造')}`;
+  document.getElementById('social-kpi').innerHTML = `
+    ${okpi('估算影响用户', (s.affected_users||0).toLocaleString()+' 户', '#7c5cd6')}
+    ${okpi('社会成本研究估算', '¥ '+(s.social_cost||0).toLocaleString(), '#e07a9a', '非企业现金支出')}
+    ${okpi('综合成本研究估算', '¥ '+(s.comprehensive_cost||0).toLocaleString(), '#c0392b', '运营成本+社会成本研究估算')}
+    ${okpi('综合单位流量成本', s.comprehensive_cost_per_gb!=null?('¥ '+s.comprehensive_cost_per_gb):'—', '#c0392b', '研究口径 · 元/GB')}`;
 
   opCostChart = opCostChart || echarts.init(document.getElementById('chart-op-cost'));
   opCostChart.setOption({
@@ -260,7 +267,6 @@ async function loadOperating(){
         {name:'力调电费', value:Math.abs(s.pf_cost), itemStyle:{color:'#e07a9a'}},
         {name:'运维人工', value:s.om_cost, itemStyle:{color:'#8f7af0'}},
         {name:'场地租费', value:s.rent_cost, itemStyle:{color:'#34a06f'}},
-        {name:'社会成本', value:s.social_cost||0, itemStyle:{color:'#7c5cd6'}},
       ]
     }]
   }, true);
@@ -269,8 +275,8 @@ async function loadOperating(){
   opGbChart.setOption({
     tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, formatter:ps=>{
       const g = d.groups[ps[0].dataIndex];
-      return `<b>${g.dim}</b><br/>单GB成本：¥ ${g.cost_per_gb!=null?g.cost_per_gb:'—'}<br/>
-        总成本：¥ ${g.total_cost.toLocaleString()}<br/>流量：${g.gb} GB<br/>基站：${g.stations} 站`;
+      return `<b>${g.dim}</b><br/>单位流量运营成本：¥ ${g.cost_per_gb!=null?g.cost_per_gb:'—'} /GB<br/>
+        运营成本：¥ ${g.total_cost.toLocaleString()}<br/>统计期流量：${g.gb} GB<br/>基站：${g.stations} 站`;
     }},
     grid:{left:10, right:70, top:16, bottom:10, containLabel:true},
     xAxis:{type:'value', name:'元/GB'},
@@ -294,13 +300,10 @@ async function loadOperating(){
     <td>${r.om_cost.toLocaleString()}</td>
     <td>${r.rent_cost.toLocaleString()}</td>
     <td style="color:#e64545;font-weight:bold">${r.total_cost.toLocaleString()}</td>
-    <td style="color:#7c5cd6">${(r.social_cost||0).toLocaleString()}</td>
-    <td style="color:#c0392b;font-weight:bold">${(r.comprehensive_cost||0).toLocaleString()}</td>
     <td>${r.gb.toLocaleString()}</td>
     <td style="color:#4da3ff;font-weight:bold">${r.cost_per_gb!=null?'¥ '+r.cost_per_gb:'—'}</td>
-    <td style="color:#c0392b">${r.comprehensive_cost_per_gb!=null?'¥ '+r.comprehensive_cost_per_gb:'—'}</td>
     <td style="color:#34a06f">${r.saving_amount.toLocaleString()}</td>
-  </tr>`).join('') : '<tr><td colspan="17" style="text-align:center;color:#999;padding:26px">暂无运营数据</td></tr>';
+  </tr>`).join('') : '<tr><td colspan="14" style="text-align:center;color:#999;padding:26px">暂无运营数据</td></tr>';
   loadSnapshots();
 }
 function okpi(lbl, val, color, sub){
@@ -315,12 +318,10 @@ async function loadSnapshots(){
     <td>${(r.total_kwh||0).toLocaleString()}</td>
     <td style="color:#e64545">${(r.total_cost||0).toLocaleString()}</td>
     <td>${r.cost_per_gb!=null?'¥ '+r.cost_per_gb:'—'}</td>
-    <td style="color:#7c5cd6">${(r.social_cost||0).toLocaleString()}</td>
-    <td style="color:#c0392b">${(r.comprehensive_cost||0).toLocaleString()}</td>
     <td style="color:#34a06f">${(r.saving_kwh||0).toLocaleString()}</td>
     <td style="color:#34a06f">${(r.saving_amount||0).toLocaleString()}</td>
     <td>${(r.carbon_saved||0).toLocaleString()}</td>
-  </tr>`).join('') : '<tr><td colspan="10" style="text-align:center;color:#999;padding:20px">暂无快照，点击「生成成本快照」</td></tr>';
+  </tr>`).join('') : '<tr><td colspan="8" style="text-align:center;color:#999;padding:20px">暂无快照，点击「生成成本快照」</td></tr>';
 }
 async function snapshot(){
   const d = await api('/api/cost/snapshot','POST',{});

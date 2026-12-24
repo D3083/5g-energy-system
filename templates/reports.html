@@ -44,6 +44,20 @@
 </div>
 
 <div class="card">
+  <h3>技术指标验收</h3>
+  <p style="color:#667085;font-size:12px;line-height:1.8">
+    验收在独立进程和临时数据库副本中运行，不写入正式业务数据。未通过项会如实显示，不能用页面结果代替论文中的样本说明。</p>
+  <button class="btn" id="btn-acceptance" onclick="runAcceptance()">开始隔离验收</button>
+  <span id="acceptance-summary" style="margin-left:10px;color:#667085"></span>
+  <div class="tbl-wrap" style="margin-top:12px">
+    <table class="tbl">
+      <thead><tr><th>验收项</th><th>实测值</th><th>要求</th><th>样本数</th><th>结果</th><th>口径与明细</th></tr></thead>
+      <tbody id="acceptance-body"><tr><td colspan="6" style="text-align:center;color:#999">尚未运行验收</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
   <h3>操作日志</h3>
   <div class="form-row">
     <label>模块 <input class="ipt" id="l-module" placeholder="如：数据管理"></label>
@@ -69,6 +83,56 @@ function dl(type, fmt){
 async function savePath(){
   const d = await api('/api/export/path','POST',{path: document.getElementById('exp-path').value.trim()});
   showMsg(msg, d.ok, d.msg);
+}
+function acceptanceCell(row, value){
+  const td = document.createElement('td');
+  td.textContent = value === null || value === undefined ? '—' : String(value);
+  row.appendChild(td);
+  return td;
+}
+function renderAcceptance(report){
+  const body = document.getElementById('acceptance-body');
+  body.replaceChildren();
+  document.getElementById('acceptance-summary').textContent =
+    `通过 ${report.passed_count}/${report.total_count} 项，耗时 ${report.duration_seconds} 秒；正式数据库未修改。`;
+  report.items.forEach(item => {
+    const tr = document.createElement('tr');
+    acceptanceCell(tr, item.name);
+    acceptanceCell(tr, item.actual);
+    acceptanceCell(tr, item.threshold);
+    acceptanceCell(tr, item.samples);
+    const result = acceptanceCell(tr, '');
+    const tag = document.createElement('span');
+    tag.className = 'tag ' + (item.passed ? 'green' : 'red');
+    tag.textContent = item.passed ? '通过' : '未通过';
+    result.appendChild(tag);
+    const detail = acceptanceCell(tr, '');
+    detail.style.whiteSpace = 'normal';
+    detail.style.maxWidth = '360px';
+    const toggle = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = '查看口径与明细';
+    const text = document.createElement('pre');
+    text.style.whiteSpace = 'pre-wrap';
+    text.style.fontFamily = 'inherit';
+    text.textContent = [item.formula, item.detail].filter(Boolean).join('\n');
+    toggle.appendChild(summary); toggle.appendChild(text); detail.appendChild(toggle);
+    body.appendChild(tr);
+  });
+}
+async function runAcceptance(){
+  const btn = document.getElementById('btn-acceptance');
+  btn.disabled = true;
+  document.getElementById('acceptance-summary').textContent = '正在临时副本上执行，请稍候…';
+  try {
+    const d = await api('/api/acceptance', 'POST', {});
+    if(!d.ok) throw new Error(d.msg || '验收失败');
+    renderAcceptance(d.data);
+  } catch(e) {
+    document.getElementById('acceptance-summary').textContent = e.message || '验收失败';
+  } finally {
+    btn.disabled = false;
+  }
 }
 async function loadLogs(){
   const p = new URLSearchParams();

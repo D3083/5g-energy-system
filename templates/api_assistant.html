@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
-{% block title %}API 小助手{% endblock %}
-{% block page_title %}🧑‍💻 API 小助手{% endblock %}
-{% block breadcrumb %} / 系统管理 / API 小助手{% endblock %}
+{% block title %}API 调试与密钥{% endblock %}
+{% block page_title %}🧑‍💻 API 调试与密钥{% endblock %}
+{% block breadcrumb %} / 系统管理 / API 调试与密钥{% endblock %}
 {% block quickbar %}
 <a href="/api/docs" target="_blank">📘 完整接口文档</a>
 <a href="/api/v1/health" target="_blank">❤️ 健康检查</a>
@@ -30,8 +30,8 @@ pre.out{background:#1e1e1e;color:#dcdcdc;padding:12px;border-radius:6px;font-siz
 <div class="card">
   <div class="card-title">你好，{{ owner }}</div>
   <div style="font-size:12px;color:#666;line-height:1.9;margin-bottom:10px">
-    这是你的 API 使用工作台。选一个场景，填好参数点「执行」，就能直接调用系统接口并看到结果。
-    需要把数据接到自己的脚本或第三方系统时，在下方「我的密钥」里自助创建 Key（每人最多 {{ max_keys }} 个）。
+    这里用于接口调试和密钥管理；日常业务查询、指标解释和操作流程请使用右下角「AI 小助手」。
+    选一个场景，填好参数点「执行」即可调用系统接口。需要接入脚本或第三方系统时，在下方「我的密钥」里自助创建 Key（每人最多 {{ max_keys }} 个）。
   </div>
   <div class="kpi-lite">
     <div><span>我的可用接口</span><b>{{ endpoint_count }} 个</b></div>

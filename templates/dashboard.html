@@ -166,13 +166,16 @@ function switchDashboardModule(name){
     <div class="kpi" style="${color?'border-left:3px solid '+color:''}" onclick="location.href='${href}'">
       <div class="num">${val}</div><div class="lbl">${label}</div>
       <div style="font-size:10.5px;color:#9aa5b5;margin-top:3px">${sub} →</div></div>`;
+  const costTotal = s.operating_cost != null ? '¥'+Number(s.operating_cost).toLocaleString() : '—';
+  const costPerGb = s.cost_per_gb != null ? '¥'+s.cost_per_gb+' /GB' : '—';
+  const costDate = s.cost_snapshot_date || '未生成';
   document.getElementById('kpi-row').innerHTML =
     kpi('覆盖基站 / 记录', `${s.stations} 站`, `${s.records.toLocaleString()} 条 · ${s.days} 天`, '/records', '#4da3ff') +
     kpi('累计用电量', s.total_kwh.toLocaleString()+' kWh', '查看能耗明细', '/records', '#1c4e8c') +
     kpi('异常站点 / 记录', `${s.abnormal_stations} 站`, `${s.abnormal_records.toLocaleString()} 条待复核`, '/anomaly', '#e08a1e') +
     kpi('待处理告警（超时）', `${s.alerts_open} 条`, `${s.alerts_overdue} 条已超 SLA · 重点区 ${s.key_area_open}`, '/alerts', '#e64545') +
     kpi('节能动作推进', `${s.actions} 条`, `${s.actions_closed} 条已归档 · ${s.trackings_done}/${s.trackings} 已评估`, '/strategy', '#7c5cd6') +
-    kpi('单GB成本 / 社会成本', s.cost_per_gb!=null?('¥'+s.cost_per_gb):'—', '综合 ¥'+(s.comprehensive_cost||0).toLocaleString(), '/cost', '#34a06f');
+    kpi('单位流量运营成本', costPerGb, '近30天运营成本 '+costTotal+' · 快照 '+costDate, '/cost', '#34a06f');
 
   document.getElementById('mod-grid').innerHTML = d.data.modules.map(m=>`
     <div class="mod-card">
@@ -193,9 +196,9 @@ function switchDashboardModule(name){
      折合 <b style="color:#34a06f">¥${s.potential_money.toLocaleString()}</b>；<a href="/strategy">生成 MML 节能脚本</a>`,
     `服务履约：待处理告警 ${s.alerts_open} 条，其中 <b style="color:#c0392b">${s.alerts_overdue} 条已超 SLA</b>，
      重点保障区域 ${s.key_area_open} 条；<a href="/alerts?sla=overdue">优先处置超时工单</a> · <a href="/timeline">查看保障日历</a>`,
-    `成本核算：企业单GB成本 <b>¥${s.cost_per_gb||'—'}</b>，社会成本 <b>¥${(s.social_cost||0).toLocaleString()}</b>，
-     综合成本 <b style="color:#c0392b">¥${(s.comprehensive_cost||0).toLocaleString()}</b>；
-     <a href="/cost">查看分项与社会成本参数</a>`,
+    `成本口径：近30天运营成本 <b>${costTotal}</b>，单位流量运营成本 <b>${costPerGb}</b>。
+     运营成本=电费+需量+力调+运维+租费；单位流量运营成本=运营成本÷统计期流量，不含社会成本研究估算。
+     <a href="/cost">查看成本分项、统计周期与快照日期（${costDate}）</a>`,
     `成效验证：已评估改造 <b>${s.trackings_done}/${s.trackings}</b> 项，累计节电 ${s.saving_kwh.toLocaleString()} kWh、
      减碳 ${s.carbon.toLocaleString()} kg；<a href="/tracking">登记并评估新项目</a>`,
   ];

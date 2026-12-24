@@ -282,7 +282,24 @@ def init_db():
         social_tag TEXT DEFAULT '', impact_users INTEGER DEFAULT 0,
         detail TEXT DEFAULT '', status TEXT DEFAULT '已完成',
         created_at TEXT);
+
+    CREATE TABLE IF NOT EXISTS ai_provider(
+        id INTEGER PRIMARY KEY CHECK(id=1),     -- 单行配置：系统只接一个大模型服务
+        provider TEXT DEFAULT 'deepseek',       -- deepseek / custom（OpenAI 兼容）
+        base_url TEXT DEFAULT 'https://api.deepseek.com',
+        api_key TEXT DEFAULT '',                -- 明文仅用于本地调用，页面展示脱敏
+        model TEXT DEFAULT 'deepseek-chat',
+        temperature REAL DEFAULT 0.6,
+        max_tokens INTEGER DEFAULT 800,
+        enabled INTEGER DEFAULT 0,              -- 1=AI 小助手走大模型
+        updated_by TEXT DEFAULT '',
+        updated_at TEXT,
+        last_test_at TEXT, last_test_ok INTEGER, last_test_msg TEXT DEFAULT '',
+        call_count INTEGER DEFAULT 0,           -- 累计成功调用
+        fail_count INTEGER DEFAULT 0,           -- 累计失败调用
+        last_call_at TEXT, last_error TEXT DEFAULT '');
     ''' )
+    conn.execute('INSERT OR IGNORE INTO ai_provider(id) VALUES(1)')
     # 兼容旧库补列
     try: conn.execute('ALTER TABLE energy_records ADD COLUMN review_reason TEXT')
     except Exception: pass
